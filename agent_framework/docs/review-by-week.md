@@ -223,7 +223,7 @@ Recall@K / MRR / nDCG、RRF、查询改写、知识层不变量。
 | `test_memory_isolation.py` | 记忆与知识库表级隔离（拒绝 `rag_chunks` 与非法表名）。 |
 | `test_memory_pgvector_e2e.py` | 旧表数据兼容/迁移（需 `PGVECTOR_DSN`，默认跳过）。 |
 
-**推荐入口**：`docs/w7/design/implementation-gap-analysis.md`（设计落地状态唯一入口，
+**推荐入口**：`docs/w7/design/implementation-gap-analysis-13.md`（设计落地状态唯一入口，
 含两处已修缺陷与剩余边界）；设计基准在 `docs/w7/design/memory*.md`。
 
 **复习命令**：`uv run pytest -k "context or memory"`。

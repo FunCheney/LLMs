@@ -116,7 +116,7 @@ def _mutate(tmp_path: Path, mutate) -> Path:
 def test_validator_catches_dangling_reference(tmp_path: Path) -> None:
     def mutate(lines: list[str]) -> list[str]:
         return [
-            line.replace('"docs/w3/metric-spec.md"', '"docs/w3/不存在的文件.md"')
+            line.replace('"docs/w3/metric-spec-02.md"', '"docs/w3/不存在的文件.md"')
             if "gold-r05" in line
             else line
             for line in lines

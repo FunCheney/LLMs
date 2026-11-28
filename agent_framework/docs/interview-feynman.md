@@ -4,7 +4,7 @@
 > 每一层都是一段「闭卷讲 N 分钟」的脚本 + 自检题；讲不顺才回去看对应的文件——
 > 卡住的地方，就是你其实没懂的地方。
 >
-> 已有 `docs/w12/interview-prep.md` 是按 JD 十条职责逐条挂数字（对号入座用）。
+> 已有 `docs/w12/interview-prep-04.md` 是按 JD 十条职责逐条挂数字（对号入座用）。
 > 本文是它的反面：**先把事情讲懂，再谈对号**；并且把那份文档里几个经不起追问的数字挑了出来。
 
 ---
@@ -211,7 +211,7 @@ sequenceDiagram
 > 这不是调参问题，是编排范式里没有那个位置。
 
 - 数字：LangGraph 版作为**可选 extra 真跑过对照**（不装就跑不出来，等于没做对照）；
-  实测它的中止原因里多出一个 `recursion_limit`，不在我们的枚举里（`docs/w9/adr-w9-langgraph-dependency.md`）。
+  实测它的中止原因里多出一个 `recursion_limit`，不在我们的枚举里（`docs/w9/adr-w9-langgraph-dependency-04.md`）。
 - 追问"那你抄它的调度不就行了"→ 答：调度最容易抄，**守卫的位置抄不来**；
   而且我真正需要的只有两种编排（Plan-and-Execute 与 Workflow），多引 18 个包换不来。
 
@@ -221,7 +221,7 @@ sequenceDiagram
 > 三层各 3 次，一次故障就是 27 倍流量，日志里看起来只是"重试有点多"。
 
 - 数字：混沌演练 F1（超时）：阈值 3、`max_attempts=2`、候选链 3 条 → 每次 `chat()` 打 6 次上游；
-  放行 3 次正好 18 次，之后 9 次请求**一次都没打上游**（`docs/w11/chaos-report.md`）。
+  放行 3 次正好 18 次，之后 9 次请求**一次都没打上游**（`docs/w11/chaos-report-03.md`）。
 - 追问"那熔断器自己失败后不重试吗"→ 不。它的贡献必须**恰好为 0**，
   上游调用数只由「放行次数 × 候选链 × max_attempts」决定，这个乘积归网关。
 
@@ -265,7 +265,7 @@ sequenceDiagram
 - 数字：`HeuristicJudge`（纯规则）的二次加权 kappa **0.343** / 名义 **0.200**，
   这个数被当成**下限**——任何 LLM judge 必须显著超过它才准用；门禁看更严的名义 kappa。
 - 追问"kappa 低为什么还留着规则 judge"→ 它是**兜底与基线**：judge 不可用时门禁不能空转。
-- 再追问一个真实缺口（加分）：上线路径的九态执行模型有映射表、有演练，但**没有替换掉队列里那套四态记录**（`docs/w11/reliability-report.md` §0）。
+- 再追问一个真实缺口（加分）：上线路径的九态执行模型有映射表、有演练，但**没有替换掉队列里那套四态记录**（`docs/w11/reliability-report-04.md` §0）。
 
 ### 4.7 RAG 最后为什么是"单路 dense"？
 
@@ -278,7 +278,7 @@ sequenceDiagram
 | dense+rerank | .9286 | **5.4s** | 质量、延迟双输 |
 | dense+rewrite | .8929 / .9643 | **15.2s** | 两次跑都不如不改，还花钱 |
 
-（`docs/w5/rag-ab-report.md`，28 条正例；样本小，必须自己说"样本小"。）
+（`docs/w5/rag-ab-report-07.md`，28 条正例；样本小，必须自己说"样本小"。）
 
 - 追问"那你还写 RRF 干什么"→ 保留为实现与对照；融合不是错，**在这批语料上不划算**。
 - 追问"重排为什么这么慢"→ 本地 CPU 跑 bge，20 候选；生产上若要开必须先有 GPU 预算。
@@ -365,13 +365,13 @@ sequenceDiagram
 | 覆盖率 88.6%（核心）/ 85.2%（全部） | 判据 70% | 同上 |
 | 公共面：顶层 13 符号 / 产品用 54 模块 208 符号 / 0 泄漏 / 0 空壳 | 审计脚本可复跑 | `api_audit.py` |
 | 脚手架端到端 21.4s | 本机、离线 wheel（装依赖 13.9s 占大头） | `scaffold_drill.py` |
-| 混沌 7 场景 82 次上游、打开后 0 次上游 | 注入在传输层，不连真厂商 | `docs/w11/chaos-report.md` |
+| 混沌 7 场景 82 次上游、打开后 0 次上游 | 注入在传输层，不连真厂商 | `docs/w11/chaos-report-03.md` |
 | Kill Switch 0.5s、回退后冒烟 10/10 | 本机 | `docs/w11/` |
-| 红队 10/10 拦截、6/6 正常放行、7 种攻击形态、命中分散在 10 条规则 | 离线用例 | `docs/w10/w10-acceptance.md` |
-| 检索：dense R@5 .9643 / hybrid .8571 / rerank 5.4s / rewrite 15.2s | 28 条正例，样本小 | `docs/w5/rag-ab-report.md` |
-| 上下文：末轮输入 2758→1630、净成本 −14.8% | 20 轮、qwen3.7-plus、thinking off | `docs/w7/context-cost-ab.md` |
-| 多 Agent：coverage 0.8→1.0 由窗口解释；multi_agent = react_w8 = 1.00 | 6 条任务，3 次试验 | `docs/w9/single-vs-multi-ab.md` |
-| kappa：加权 .343 / 名义 .200（规则基线，作为下限） | 24 条人工标注 | `docs/w4/adr-w4-judge-design.md` |
+| 红队 10/10 拦截、6/6 正常放行、7 种攻击形态、命中分散在 10 条规则 | 离线用例 | `docs/w10/w10-acceptance-03.md` |
+| 检索：dense R@5 .9643 / hybrid .8571 / rerank 5.4s / rewrite 15.2s | 28 条正例，样本小 | `docs/w5/rag-ab-report-07.md` |
+| 上下文：末轮输入 2758→1630、净成本 −14.8% | 20 轮、qwen3.7-plus、thinking off | `docs/w7/context-cost-ab-05.md` |
+| 多 Agent：coverage 0.8→1.0 由窗口解释；multi_agent = react_w8 = 1.00 | 6 条任务，3 次试验 | `docs/w9/single-vs-multi-ab-07.md` |
+| kappa：加权 .343 / 名义 .200（规则基线，作为下限） | 24 条人工标注 | `docs/w4/adr-w4-judge-design-06.md` |
 
 ### 6.2 必须带限定词才说
 
@@ -389,7 +389,7 @@ sequenceDiagram
 - ❌ "1471 个测试全过所以功能都验证过" → 30 条 live 跳过，生成质量未验
 - ❌ 任何"生产 QPS / 线上可用性"数字 → 单机 + mock，没有真实流量
 
-> `docs/w12/interview-prep.md` 与 `docs/w12/decision-matrix.md` 里含着上面几条 ❌。
+> `docs/w12/interview-prep-04.md` 与 `docs/w12/decision-matrix-05.md` 里含着上面几条 ❌。
 > 面试前要么改文档口径，要么按这张台账讲——**两套数字同时在脑子里，是最危险的准备方式**。
 
 ---

@@ -184,7 +184,7 @@
   "2_twenty_rounds_no_overflow": "pass-with-caveat（20 轮在 window=8000 下未撞窗；demo_long_session.py 用 window=2000 演示档显示 naive 第 18 轮起爆窗、budget/summary 0 次；真机 256K 窗口未出现过 400）",
   "3_working_memory": "pass（摘要带 [会话摘要…非用户原话] 标签、tool result 截断留 refetch 句柄；test_working_memory.py 14 条）",
   "4_long_term_memory": "pass（四阶段闭环；真库 5 条；实验二跨会话召回成功）",
-  "5_boundary": "pass（docs/w7/memory-vs-knowledge.md 判据表 + 5 个案例；test_memory_isolation.py 构造期拒绝共用 rag_chunks）",
+  "5_boundary": "pass（docs/w7/memory-vs-knowledge-02.md 判据表 + 5 个案例；test_memory_isolation.py 构造期拒绝共用 rag_chunks）",
   "6_quality_no_regression": "pass-offline（54 条 50 passed / 0 failed；judge 1.922 与 W49 持平；difficulty=3 14 passed / 0 failed；live judge 未跑）",
   "7_cost_quantified": "pass（实验一三 arm 真实 usage + 摘要成本单列；净成本 -14.9%，拐点约 12 轮）",
   "8_explainable_context": "pass（六类排除原因互斥穷尽；AllocatedContext.explain() 四态含 not_in_candidates）",

@@ -79,7 +79,7 @@
     {
       "item": "DoD",
       "status": "pass",
-      "evidence": "dod-self-assessment.md"
+      "evidence": "dod-self-assessment-06.md"
     },
     {
       "item": "Decision Matrix",
@@ -89,12 +89,12 @@
     {
       "item": "五层归属",
       "status": "pass",
-      "evidence": "frontier-notes.md"
+      "evidence": "frontier-notes-03.md"
     },
     {
       "item": "面试准备",
       "status": "pass",
-      "evidence": "interview-prep.md"
+      "evidence": "interview-prep-04.md"
     },
     {
       "item": "合流",

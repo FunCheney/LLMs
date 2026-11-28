@@ -66,7 +66,7 @@
     }
   },
   "gate_checklist": {
-    "1_metric_defined": "pass（docs/w3/metric-spec.md：四态机 + 五层指标，每个指标有分子/分母/来源/边界）",
+    "1_metric_defined": "pass（docs/w3/metric-spec-02.md：四态机 + 五层指标，每个指标有分子/分母/来源/边界）",
     "2_golden": "pass（54 条；难度 12/26/16；4 条对抗；引用 20 处全部可达，anchor 逐条命中）",
     "3_one_command": "pass（make run-eval 一条命令出分层指标 + md 报告 + json，2.17s）",
     "4_reproducible": "pass（alias + temperature=0 强制注入；同一批夹具两次跑数字一致，测试覆盖）",

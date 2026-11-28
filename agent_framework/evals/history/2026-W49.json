@@ -101,7 +101,7 @@
   "4_transaction_safety": "pass（replace_document 单事务删旧写新；更新后旧 chunk 全消失：写 4 删 3）",
   "5_acl_minimal": "pass-but-disabled（默认拒绝未标注；过滤在精排之前；13 条单测；ACL 默认关且语料无 acl 标注，真鉴权在 W10）",
   "6_context_quality": "pass-offline（裁剪后编号连续可解析；run_eval success_rate 1.0、回归门禁通过；离线档不覆盖生成质量）",
-  "7_tuning_checklist": "pass（docs/w6/rag-tuning-checklist.md，11 节，现象→层→旋钮→命令）",
+  "7_tuning_checklist": "pass（docs/w6/rag-tuning-checklist-03.md，11 节，现象→层→旋钮→命令）",
   "8_knowledge_governance": "partial（单测 15 条覆盖质量/过期/冲突；语料里没有过期文档与矛盾文档，端到端未跑真样本）",
   "9_merge": "pass（本文件 + docs/log.md W49；/v1/answer 与 /v1/draft 同时可用）"
  },

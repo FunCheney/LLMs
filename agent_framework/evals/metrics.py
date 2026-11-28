@@ -4,7 +4,7 @@
 把一批 `EvalResult` 折成 `TaskMetrics`。输入全部来自 `RequestLog` 与 `expect` 断言，
 输出是能直接塞进 `evals/history/*.json` 的结构。
 
-三条硬约束（对应 `docs/w3/metric-spec.md`）
+三条硬约束（对应 `docs/w3/metric-spec-02.md`）
 ------------------------------------------
 1. `success_rate` 的分母是 `passed + failed`。`interrupted`（上游 5xx/限流/鉴权）
    与 `skipped`（本档位没测）**都不进分母**——把厂商故障算成"模型答错"，会让团队

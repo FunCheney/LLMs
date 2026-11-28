@@ -3,7 +3,7 @@
 > 面向：代码已经跑通、但打开 `evals/` 目录不知道从哪一行开始读的人。
 > 结论先行：**W3、W4 几乎没改业务代码**。`packages/agent_framework/` 只多了 `exporters/langfuse.py` 和几个 span，
 > 其余 2000+ 行全在 `evals/` 下。它们不是新的一层，而是 W1/W2 那套运行时数据的**消费方**。
-> 契约真相源：`docs/architecture.md`；口径真相源：`docs/w3/metric-spec.md`、`docs/w4/metric-spec-ragas.md`。
+> 契约真相源：`docs/architecture.md`；口径真相源：`docs/w3/metric-spec-02.md`、`docs/w4/metric-spec-ragas-07.md`。
 
 ## 0. 一句话定位
 
@@ -119,7 +119,7 @@ UNKNOWN   → 先补埋点，缺哪个 span 就补哪个，别急着改代码
 | 步 | 文件 : 行 | 看什么 | 为什么排在这 | 预计 |
 |---|---|---|---|---|
 | 1 | `evals/metrics.py:44` `:60` `:123` `:168` `:194` | `CaseStatus` / `CaseMetrics` / `RagasScores` / `EvalResult` / `TaskMetrics` | 后面所有脚本都在填这五样。先建立"字段 → 口径"的印象 | 20min |
-| 2 | `docs/w3/metric-spec.md` | 每个指标的**分子、分母、数据来源** | 代码里每个 `if` 的依据都在这里；先文档后代码会快一个数量级 | 15min |
+| 2 | `docs/w3/metric-spec-02.md` | 每个指标的**分子、分母、数据来源** | 代码里每个 `if` 的依据都在这里；先文档后代码会快一个数量级 | 15min |
 | 3 | `run_eval.py:327 evaluate` → `:253 check` → `:533 _result` | 一条 case 的完整生命周期：跑 → 判 → 装 | 这三个函数读完，1121 行就只剩壳子 | 25min |
 | 4 | `run_eval.py:591 run_offline` → `:627 run_online` → `:898 snapshot` | 从 1 条扩到全量 54 条，以及落盘 | 先懂单条，再懂批次，最后懂持久化 | 15min |
 | 5 | `judge/rubric.py:83` → `judge/llm_judge.py:70` `:94` `:182` `:288` → `judge/ragas_metrics.py:152` `:188` `:207` `:231` | 评分器与三指标：`Rubric` → `Judge` 协议 → `LLMJudge` / `HeuristicJudge` → 三指标 | W4 的核心。字段依赖第 1 步，读不懂就回去补 | 40min |
@@ -219,14 +219,14 @@ uv run python evals/scripts/w4/attribute_failure.py
 
 | 文档 | 内容 |
 |---|---|
-| `docs/w3/w3-tasks.md` §承接面 | W1–W2 交付物与 W3 的接缝表（本文件 §6 的来源） |
-| `docs/w3/metric-spec.md` | 指标口径：分子 / 分母 / 数据来源 |
-| `docs/w3/adr-w3-eval-scope.md` | 为什么评测只做这些，不做什么 |
-| `docs/w3/adr-w3-trace-backend.md` | 为什么协议与实现分离、默认 Noop |
-| `docs/w4/metric-spec-ragas.md` | RAGAS 三指标口径与 `None` 语义 |
-| `docs/w4/adr-w4-judge-design.md` | Judge 为什么走 gateway、为什么钉 alias |
-| `docs/w4/adr-w4-gate-threshold.md` | 相对阈值与 `min_absolute` 的取值依据 |
-| `docs/w4/root-cause-playbook.md` | 四层归因的实操手册 |
+| `docs/w3/w3-tasks-01.md` §承接面 | W1–W2 交付物与 W3 的接缝表（本文件 §6 的来源） |
+| `docs/w3/metric-spec-02.md` | 指标口径：分子 / 分母 / 数据来源 |
+| `docs/w3/adr-w3-eval-scope-03.md` | 为什么评测只做这些，不做什么 |
+| `docs/w3/adr-w3-trace-backend-04.md` | 为什么协议与实现分离、默认 Noop |
+| `docs/w4/metric-spec-ragas-07.md` | RAGAS 三指标口径与 `None` 语义 |
+| `docs/w4/adr-w4-judge-design-06.md` | Judge 为什么走 gateway、为什么钉 alias |
+| `docs/w4/adr-w4-gate-threshold-08.md` | 相对阈值与 `min_absolute` 的取值依据 |
+| `docs/w4/root-cause-playbook-09.md` | 四层归因的实操手册 |
 | `docs/w4/cases/case-{1,2,3}.md` | 「现象 → 根因 → 量化改进」三篇案例 |
 | `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个） |
 | `ops/RUNBOOK.md` §9 | 一分钟自检：改完代码先跑这个 |

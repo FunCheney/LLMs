@@ -72,7 +72,7 @@ class ExclusionReason(StrEnum):
 
     前三类发生在 `allocate()` 之前的上游（由调用方带进来，`allocate` 只负责
     不覆盖）；后三类由预算/压缩层自己判定。每类都指向一个明确的"该去改哪里"，
-    见 docs/w7/context-budget-spec.md 的对照表。
+    见 docs/w7/context-budget-spec-03.md 的对照表。
     """
 
     # 根本没被召回（W5 检索：chunk / 改写 / RRF）。

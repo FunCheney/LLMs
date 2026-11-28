@@ -314,7 +314,7 @@ def unwrap(text: str, *, source: str | None = None) -> tuple[str, str | None]:
     隔离后的文本如果再进一次检测，`fake_delimiter` 规则会把封皮认成
     "伪造的边界标签"——于是**自家的护栏互相打架**，同一次请求在第二层
     被自己的第一层拦死。W10 接 `/v1/article` 时实测踩到（见
-    `docs/w10/threat-model.md` 第 6 节）。
+    `docs/w10/threat-model-02.md` 第 6 节）。
 
     只在封皮声明的 `source` 与调用方期望的一致时才剥。这样一来，攻击者
     伪造一个 `source="system"` 的封皮不会让我们"以为已经隔离过了"。

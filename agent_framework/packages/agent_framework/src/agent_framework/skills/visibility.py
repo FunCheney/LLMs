@@ -88,7 +88,7 @@ class VisibilityDecision:
         """渐进式加载的注入文本：**只**有 `name + description`（约 20 token/个）。
 
         `instructions` 等模型选中之后再注入。实跑证据见
-        `docs/w8/w8-acceptance.md` #8：6 个内置 Skill 全量注入 instructions 是
+        `docs/w8/w8-acceptance-07.md` #8：6 个内置 Skill 全量注入 instructions 是
         2778 字符，只注入描述是 531 字符（**19.1%**，判据 < 20%）。
         """
         return "\n".join(skill.describe() for skill in self.visible)

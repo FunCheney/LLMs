@@ -9,7 +9,7 @@
    （append-only）协议，没有"改写历史"的方法——那是刻意的：历史是审计
    对象，摘要只是**派生视图**。进程重启后第一次 `compress()` 会重建摘要
    （多花一次 cheap 调用），但历史永不丢。这个取舍写进了
-   docs/w7/context-budget-spec.md。
+   docs/w7/context-budget-spec-03.md。
 
 幂等：同一会话连续 `compress()` 两次，第二次必然 `skipped`——可压缩区
 （keep_recent 之前的消息）没有新增，判定条件天然不成立。不靠"记一个

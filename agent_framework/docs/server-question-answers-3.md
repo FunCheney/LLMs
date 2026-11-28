@@ -87,7 +87,7 @@ web_fetch: 抓取指定 URL 的正文并转成纯文本。适用于已知链接�
 - 第 16 问的 `ContextBudget` 槽位表里**没有"工具清单"这一项**。
   框架不知道该给工具描述留多少 token，它只知道怎么算总数。
 
-一个可量化的证据（`docs/w8/w8-acceptance.md` #8）：6 个内置 Skill
+一个可量化的证据（`docs/w8/w8-acceptance-07.md` #8）：6 个内置 Skill
 **全量注入 `instructions` 是 2778 字符，只注入 `name + description` 是 531 字符**
 （19.1%）。渐进式加载的收益就来自这里——先给 19%，模型选中某个工具之后
 再去 `/v1/tools/{name}` 取完整正文。

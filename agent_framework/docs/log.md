@@ -19,7 +19,7 @@
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `ops/slo.py` + `alerts.yml` + `slo_report.py` + `slo-spec.md` | 延迟用 `first_token_ms` 的 p95；成本必须分 `estimated` / `cache_hit` |
+| D1 | `ops/slo.py` + `alerts.yml` + `slo_report.py` + `slo-spec-02.md` | 延迟用 `first_token_ms` 的 p95；成本必须分 `estimated` / `cache_hit` |
 | D2 | `resilience/{circuit_breaker,degradation}.py` + `chaos.py`（7 场景） | 熔断挂在 `LLMGateway` 里（ADR-W11-001）；**上游调用数里熔断的贡献恰好为 0** |
 | D3 | `runtime/{model,timeline,resume}.py` + `error_codes.py` + `resume_drill.py` | 九态执行模型；`run.state` 是算出来的；续跑不越过审批 |
 | D4 | `docs/w11/incidents/` 5 篇 + `w11_fork_ablation.py` | 5/5 都不在 W4 的四层归因里；解封皮消融 A2 正常放行率 **0%** |
@@ -134,7 +134,7 @@ Gate 12：10 pass / 2 partial / 0 missing。partial = 独立仓库（本机无�
 |---|---|---|
 | D1 | `pipeline/seo.py`（关键词→大纲→成文→meta）+ `POST /v1/article` | 四段各自可单测；零证据直接拒写，不降级成"凭常识写一篇" |
 | D2 | `pipeline/style.py` + `PlatformSpec` | 约束数据驱动；确定性校验优先于再调一次 LLM；三平台顺序稳定 |
-| D3 | `guardrails/injection.py` + 10 条红队 + `threat-model.md` | 10/10 拦截、6/6 放行；规则命中散在 10 条规则上（无单点依赖） |
+| D3 | `guardrails/injection.py` + 10 条红队 + `threat-model-02.md` | 10/10 拦截、6/6 放行；规则命中散在 10 条规则上（无单点依赖） |
 | D4 | `guardrails/{input,output,behavior,hitl}.py` + `pipeline.py` | 四层收在一个 `run()`；未审批时 `execute` 计数为 0（红线断言） |
 | D5 | `server/auth.py` + prod compose + Caddyfile + `deploy_check.sh` + RUNBOOK §10–12 | 401/502 严格分流；本机同构验证 5/5 |
 
@@ -175,7 +175,7 @@ Gate 12：10 pass / 2 partial / 0 missing。partial = 独立仓库（本机无�
 - **真实模型一次没跑**：没有凭证。所有安全结论建立在规则层，模型自身被 jailbreak 的路径零数据
 - **文章质量零证据**：没真实生成过一次，可读性/引用贴合度/平台风格全是未知
 - **公网/证书/镜像构建未验证**：W11 要的真实反馈因此没有输入来源
-- **语义级注入、多轮渐进不防**：`threat-model.md` §6 已列，10/10 不等于"注入已解决"
+- **语义级注入、多轮渐进不防**：`threat-model-02.md` §6 已列，10/10 不等于"注入已解决"
 - **误报率只有 6 条样本**：不足以支撑"误报可接受"这句话
 - **`/v1/approvals` 无角色校验**：持有效 key 的人都能批，包括提交人自己
 
@@ -279,7 +279,7 @@ D5 的对比实验我跑了三遍才跑出信息量。
 |---|---|---|
 | D1 | `skills/mcp/{types,client,inmemory}.py` + ADR-001 | MCP 只做传输与翻译；业务层 AST 扫不到 `import mcp` |
 | D2 | `servers/{search,fetch}_server.py` + `replay.py` + `redact.py` + ADR-002 | 未命中抛 `ReplayMissError` 绝不联网；回放标记与成本走 `_meta` |
-| D3 | `skills/{spec,validator}.py` + `skill-spec.md` | 六层结构；第 6 层只允许四种机器可判的完成标准 |
+| D3 | `skills/{spec,validator}.py` + `skill-spec-02.md` | 六层结构；第 6 层只允许四种机器可判的完成标准 |
 | D4 | `skills/{sandbox,visibility,loader,executor}.py` | 五道门顺序固定、沙箱在副作用之前；可见面最大 50%、渐进式 19.1% |
 | D5 | `skills/{guard,action,audit,library}.py` + ADR-003 | `ToolCall` 是意图不是执行；三个 badcase 全拦住 |
 | 接线 | `apps/growth_agent/{tools,routes_tools}.py` + `runtime.ensure_tools` | `/v1/tools` 四个端点；`TOOLS=off` 直接拒绝启动 |
@@ -333,7 +333,7 @@ D5 的对比实验我跑了三遍才跑出信息量。
 
 按 ROADMAP §7（余量 ≥15h 才解锁一个深入档）：W8 预算 12–15h，实际用满并溢出
 （15 个模块 + 200 条用例 + 产品层 4 端点 + 4 份文档 + 收尾修 3 处自检失败），
-余量是负的。且 `skill-spec.md` §5 还挂着 3 个已知缺口待收。
+余量是负的。且 `skill-spec-02.md` §5 还挂着 3 个已知缺口待收。
 
 A2A 的默认档（读规范 + 一次跨进程 handoff demo）留到 W9——那才是它的自然挂载点，
 这周硬塞进来既挤掉 W8 的边界工作，又因为没有多 Agent 场景而退化成纯读书。
@@ -348,7 +348,7 @@ A2A 的默认档（读规范 + 一次跨进程 handoff demo）留到 W9——那
 - 幂等缓存是进程内的（24h TTL），多副本会重复执行。
 - `sandbox=container` 未实现，只有本地三道白名单；契约已立，容器化留 W11。
 - `contains` 会被否定句误命中（"本文没有结论"能通过"必须包含结论"），
-  已写进 `skill-spec.md` §5.1 并留了一条显式用例——不粉饰，也不用假的精确去修它。
+  已写进 `skill-spec-02.md` §5.1 并留了一条显式用例——不粉饰，也不用假的精确去修它。
 
 ---
 
@@ -376,7 +376,7 @@ A2A 的默认档（读规范 + 一次跨进程 handoff demo）留到 W9——那
   回归门禁通过（success_rate / latency_p95 两项可比）
 - 真库记忆（pgvector）：写入-召回往返、幂等行数不变、冲突顶替保留旧行、污染候选不入库、
   `forget` 连向量一起删 —— 5/5 通过
-- 两档实验（详见 `docs/w7/context-cost-ab.md`）：`MEMORY=off` 3/4 → `governed` 4/4 通过，
+- 两档实验（详见 `docs/w7/context-cost-ab-05.md`）：`MEMORY=off` 3/4 → `governed` 4/4 通过，
   跨会话"品牌调性"召回从"答不出"变成"专业克制。"
 
 ### 本周最重要的一件事：优化不记账，报表就会推荐它
@@ -489,7 +489,7 @@ vs 14（`thinking=False`）。不钉住这个开关，输出侧噪声会把输�
 | D2 | `retrieval/fusion.py`(RRF) + `pipeline.py` + `evals/scripts/retrieval_metrics.py` | **实测混合不如单路稠密**，默认档从 `hybrid` 改 `dense` |
 | D3 | 精排装配 + 三条降级路径 + `rerank_preflight()` | 精排是负收益，但先查清了一个更糟的事实：默认超时让它在 CPU 上**永远不生效** |
 | D4 | `query_rewrite.py`（multi-query / HyDE）+ 接进装配 | 改写也是负收益；顺手修掉一个死开关 |
-| D5 | `rag-ab-report.md` + `case-1` + ADR 十项决策 | 「全负」不是本周失败，是本周最硬的结论 |
+| D5 | `rag-ab-report-07.md` + `case-1` + ADR 十项决策 | 「全负」不是本周失败，是本周最硬的结论 |
 
 ### 指标变化
 
@@ -564,10 +564,10 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `evals/judge/{rubric,llm_judge,stats}.py` + `judge_agreement.py` + `adr-w4-judge-design.md` | **一致性系数才是交付物**：没有 kappa 的 Judge 等于随机数，"分数涨了"就无法被追问 |
-| D2 | `evals/judge/{ragas_metrics,text}.py` + `metric-spec-ragas.md` + `metrics.RagasScores` | `None ≠ 0`：无 context 返回 None，否则 faithfulness 随数据集构成漂移 |
-| D3 | `regression_gate.py` + `baseline.json` + CI 两步 + `adr-w4-gate-threshold.md` | 相对劣化 + 延迟绝对下限；**基线缺失退出 2，不静默放行** |
-| D4 | `root-cause-playbook.md` + `attribute_failure.py` | 证据不足判 `unknown`：把"埋点缺失"判成"某层坏了"，团队会去改一个没坏的模块 |
+| D1 | `evals/judge/{rubric,llm_judge,stats}.py` + `judge_agreement.py` + `adr-w4-judge-design-06.md` | **一致性系数才是交付物**：没有 kappa 的 Judge 等于随机数，"分数涨了"就无法被追问 |
+| D2 | `evals/judge/{ragas_metrics,text}.py` + `metric-spec-ragas-07.md` + `metrics.RagasScores` | `None ≠ 0`：无 context 返回 None，否则 faithfulness 随数据集构成漂移 |
+| D3 | `regression_gate.py` + `baseline.json` + CI 两步 + `adr-w4-gate-threshold-08.md` | 相对劣化 + 延迟绝对下限；**基线缺失退出 2，不静默放行** |
+| D4 | `root-cause-playbook-09.md` + `attribute_failure.py` | 证据不足判 `unknown`：把"埋点缺失"判成"某层坏了"，团队会去改一个没坏的模块 |
 | D5 | `docs/w4/cases/case-{1,2,3}.md` + 3 处真实代码改动 | 每篇都有前后数字，且都不是"全绿"——真实性来自取舍被写出来 |
 
 ### 指标变化
@@ -641,10 +641,10 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `docs/w3/metric-spec.md` + `evals/metrics.py` + `docs/w3/adr-w3-eval-scope.md` | **口径必须先于 runner**：四态机（passed/failed/interrupted/skipped）定完，`success_rate` 的分母才有意义 |
+| D1 | `docs/w3/metric-spec-02.md` + `evals/metrics.py` + `docs/w3/adr-w3-eval-scope-03.md` | **口径必须先于 runner**：四态机（passed/failed/interrupted/skipped）定完，`success_rate` 的分母才有意义 |
 | D2 | `evals/golden/{golden_v1.jsonl,schema.md}` + `validate_golden.py` | 54 条、难度 12/26/16、4 条对抗；校验器对待"重复输入/悬空引用/拼错判据键"零容忍 |
 | D3 | `evals/scripts/{run_eval,offline_fixtures}.py` + `Makefile` 的 `run-eval` | 一条命令出分层指标 + md + json；`--break-case` 让"单条失败不中断"可被反向证明 |
-| D4 | `exporters/langfuse.py` + `server/app.py` 注入点 + `adr-w3-trace-backend.md` | **缺 key 返回 Noop 而不是抛错**：否则没有账号的机器连测试都跑不了 |
+| D4 | `exporters/langfuse.py` + `server/app.py` 注入点 + `adr-w3-trace-backend-04.md` | **缺 key 返回 Noop 而不是抛错**：否则没有账号的机器连测试都跑不了 |
 | D5 | `classify_failures.py` + `report_template.md` + 报告自动渲染 | 规则先行：`UPSTREAM` 与 `HALLUCINATION` 混淆是最贵的归因错误 |
 
 ### 指标变化

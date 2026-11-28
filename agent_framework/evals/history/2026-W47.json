@@ -62,7 +62,7 @@
         "error": null,
         "adversarial": null
       },
-      "caveat": "混合 p95 = 2.45ms 是 chat p95（0.47ms）的 5.2 倍，主要由 4 条 error case 的重试退避抬起（p50 3.95ms）。W4 新增 by_kind 分栏，见 docs/w4/cases/case-2.md"
+      "caveat": "混合 p95 = 2.45ms 是 chat p95（0.47ms）的 5.2 倍，主要由 4 条 error case 的重试退避抬起（p50 3.95ms）。W4 新增 by_kind 分栏，见 docs/w4/cases/case-2-11.md"
     },
     "judge": {
       "alias": "heuristic-keyword",

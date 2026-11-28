@@ -175,7 +175,7 @@ rewrite（默认关）→ recall（over-fetch ×3）→ ACL 过滤 → fusion �
 两个默认值是实测定的，不是拍脑袋：
 
 - `retrieval_mode = "dense"`：W5 的 A/B 里 hybrid 的 R@1 `.5714`、R@5 `.8571`，
-  单路 dense 是 `.7857` / `.9643`（`docs/w5/rag-ab-report.md`）。融合没带来收益，
+  单路 dense 是 `.7857` / `.9643`（`docs/w5/rag-ab-report-07.md`）。融合没带来收益，
   就没有默认开着的理由。
 - `retrieval_rewrite = False`、`retrieval_rerank = False`：默认关。改写 p95 15.2s
   （+94×，28 次里 3–4 次超时降级），精排 20 条候选 p95 5.4s 且 R@1 −7pp——
@@ -745,7 +745,7 @@ clients["github"]  →  MCPClient(StdioTransport(...), server_name="github")
 **项目里的实证结论**（可直接引用，但要说清条件）：
 
 - hybrid 的 R@1 `.5714` / R@5 `.8571` 都低于 dense 的 `.7857` / `.9643` → 默认
-  `dense`，不迷信融合（`docs/w5/rag-ab-report.md`）；
+  `dense`，不迷信融合（`docs/w5/rag-ab-report-07.md`）；
 - 语义改写默认关：p95 15.2s（+94×）、1000 次约 3.55 元，而 R@1 两次分别
   `.7857` / `.7143`，**一次都没比不改好**；
 - 精排默认关：20 条候选 p95 5.4s、R@1 `.7143`（dense `.7857`），1 题变好 / 6 题变差。

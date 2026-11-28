@@ -20,7 +20,7 @@
 | 原文第 5 问 | 「装配好、等接入」 | 已被 W7 `WorkingMemory` 消费，但消费方是**产品** `/v1/answer`，且它自建 store——当前有**两处** `build_session_store` | `memory/working.py`、`growth_agent/memory.py:build_memory_runtime` |
 | 原文第 6 问 | 失败体 `{code, message, provider}` | `code` 现在由 `error_code_for()` 出；熔断打开时任务以 `CIRCUIT_OPEN` 结束 | `queue/inmemory.py:_run_one` |
 | 原文第 7 问（一） | 队列只有 InMemory 实现 | **仍然是**。W9 没有换成 Temporal，`workflow/research_workflow.py` 仍是签名缝 | `queue/`、`workflow/research_workflow.py` |
-| 原文第 7 问（二，原文重号） | 语义改写必须在框架侧 | **不变**；默认关（`retrieval_rewrite=False`），实验结论仍是不如不改 | `config.py`、`docs/w5/rag-ab-report.md` |
+| 原文第 7 问（二，原文重号） | 语义改写必须在框架侧 | **不变**；默认关（`retrieval_rewrite=False`），实验结论仍是不如不改 | `config.py`、`docs/w5/rag-ab-report-07.md` |
 | 原文第 8 问（字段注释） | 13 个文件 | 那 13 个仍有效，另补了 **W7–W12 新增字段表** | 本文末节 |
 | 原文第 9 问（架构图） | 框架侧四层 | 换成**产品层 + 框架层**的六层图，含熔断/缓存/记忆/防护 | 本文首节、`docs/architecture-diagram.md` |
 
@@ -96,7 +96,7 @@ flowchart TB
 
 W12 之后还有三条**装配层**纪律，属于「代码看不出来、出事才发现」那类：
 
-1. **产品代码只用公共面**（`docs/w12/framework-api.md`）。`apps/` 已无一处穿透实现模块，
+1. **产品代码只用公共面**（`docs/w12/framework-api-02.md`）。`apps/` 已无一处穿透实现模块，
    `evals/scripts/w12/api_audit.py --check` 守着；复用到实现模块意味着改一次内部结构就要改产品。
 2. **鉴权加在 RequestID 之前**。Starlette 的 `add_middleware` 是「后加的更外层」，
    所以产品先 `install_api_key_auth` 再 `add_middleware(RequestIDMiddleware)`，
@@ -428,7 +428,7 @@ class TaskQueue(Protocol):
 - rag_mvp 的 `pre_query/normalizer.py` 只有一个 `normalize_query`：**NFKC 归一化 + 空白折叠 + 最大长度校验**，是格式清洗。
 - 框架的 `retrieval/query_rewrite.py` 有 `MultiQueryRewriter` / `HydeRewriter`：**打 LLM 生成等价查询 / 假设答案**，是语义扩展。
 
-`docs/w5/rag-mvp-reuse-assessment.md`（第 15–17 行那条评估）已判定「`pre_query/` 只有 normalize_query，**不是改写**」；`docs/w5/rag-mvp-copy-plan.md` 的迁移结论是「只留 NFKC；multi-query 新写」。
+`docs/w5/rag-mvp-reuse-assessment-04.md`（第 15–17 行那条评估）已判定「`pre_query/` 只有 normalize_query，**不是改写**」；`docs/w5/rag-mvp-copy-plan-06.md` 的迁移结论是「只留 NFKC；multi-query 新写」。
 
 **技术上能**：只想在 rag_mvp 里做对照实验（复用它的 `golden_queries.yaml` 跑 A/B），完全可以在 `pre_query/rewriter.py` 里写；reuse-assessment 也是这么建议的（改写失败回退原 query、去重后并发召回、token 成本可记）。
 
@@ -437,7 +437,7 @@ class TaskQueue(Protocol):
 1. **依赖方向反了**：`packages/agent_framework` 是产品框架，`06_rag/rag_mvp` 是早期教学/素材项目。copy-plan 的验收判据要求 `packages/` 里不能出现 `from ... pre_query import`。框架反向依赖教学项目等于把边界画反（ADR-001/004 的方向性）。
 2. **依赖重量**：rag_mvp 带 torch / sentence-transformers；框架包纪律是「零第三方依赖（只有 pydantic + 标准库）」——不能因为要接 RAG 就让所有引用框架的项目背 2GB（`knowledge/base.py` 模块头）。
 3. **改写必须走网关**：`MultiQueryRewriter` 调 `LLMGateway.chat()`，从 `catalog.routes["cheap"].primary` 取模型，复用重试 / fallback / 计费 / span / RequestLog。rag_mvp 没有网关，自己直连厂商就绕开了 ADR-003「重试只在 client」这条纪律。
-4. **降级、预算、诊断都在框架侧**：`RetrievalPipeline._rewrite` 统一管超时降级（`rewrite_degraded`）、单 deadline 递减、`RewriteUsage` 成本累计。W5 的 A/B 要回答「这点召回提升值不值这个钱」，实测结论是**默认关**（`retrieval_rewrite=False`）：两次运行都不如不改，整条检索 p95 **15.2s**（dense 是 160ms，**+94 倍**），每天 1000 次检索约 **3.55 元**，28 次里 3–4 次超时降级（`docs/w5/rag-ab-report.md`）。这些指标住在框架与 evals 层，放 rag_mvp 就断链了。
+4. **降级、预算、诊断都在框架侧**：`RetrievalPipeline._rewrite` 统一管超时降级（`rewrite_degraded`）、单 deadline 递减、`RewriteUsage` 成本累计。W5 的 A/B 要回答「这点召回提升值不值这个钱」，实测结论是**默认关**（`retrieval_rewrite=False`）：两次运行都不如不改，整条检索 p95 **15.2s**（dense 是 160ms，**+94 倍**），每天 1000 次检索约 **3.55 元**，28 次里 3–4 次超时降级（`docs/w5/rag-ab-report-07.md`）。这些指标住在框架与 evals 层，放 rag_mvp 就断链了。
 5. **契约对不齐**：框架 `QueryRewriter` Protocol 要求「返回的第一条必须是原查询」（保证改写变差不会比不改更糟），`_recall` 并发多查询后由 `reciprocal_rank_fusion` 融 N 路，`RetrievalDiagnostics.queries` 记录实际用了哪些查询，供 W4 归因与 W6 引用链路消费。rag_mvp 的 RRF 只融 dense/sparse 两路，且用自己的 `RetrievalResult` 类型。
 
 **结论**：NFKC 归一化可以复用/照搬，**语义改写必须在框架侧新写**；rag_mvp 只适合当「对照实验田」，实验结论再回填框架（W5 就是这么做的，结论是默认关闭改写）。
@@ -495,7 +495,7 @@ class TaskQueue(Protocol):
 更细的版本另有三处，避免重复维护：
 
 - `docs/architecture-diagram.md`：五层 + 依赖方向 + 公共面（W12 定稿，与 `api_audit.py --check` 对齐）
-- `docs/w12/framework-api.md`：公共 API 的判据与当前数字（118 模块 / 208 符号 / 0 泄漏）
+- `docs/w12/framework-api-02.md`：公共 API 的判据与当前数字（118 模块 / 208 符号 / 0 泄漏）
 - `docs/adr/ADR-001~005.md`：依赖方向、适配层、重试归属、公共面、鉴权与厂商错误的分离
 
 ---

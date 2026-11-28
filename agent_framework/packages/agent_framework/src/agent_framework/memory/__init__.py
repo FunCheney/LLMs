@@ -11,7 +11,7 @@ W12 D1 把它从本包移到了 `packages/agent_framework/examples/memory_policy
 
 与知识库（knowledge/）的边界：记忆是"会话中产生、随用户演化的偏好"，
 知识库是"外部导入、相对静态的事实"。两者共用 pgvector 底座但**必须**
-不同表（namespace 隔离）——判据表见 docs/w7/memory-vs-knowledge.md。
+不同表（namespace 隔离）——判据表见 docs/w7/memory-vs-knowledge-02.md。
 
 本包零 ML 依赖：embedding 与 LLM 提取器都以协议/回调注入，
 实现由 apps 层装配（与 knowledge/ 的同一纪律）。
@@ -50,7 +50,7 @@ from .migrations import (
     render_sql,
 )
 
-# W7 目标态（docs/w7/memory_long.md / memory_short.md）。旧的精简版公共 API
+# W7 目标态（docs/w7/design/memory_long-09.md / memory_short-10.md）。旧的精简版公共 API
 # 全部保留；新能力走独立类型，避免"升级框架 = 所有调用方一起改"。
 from .schema import (
     Checkpoint,

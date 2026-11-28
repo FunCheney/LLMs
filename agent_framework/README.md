@@ -217,8 +217,8 @@ make up        # compose：agent-server / growth-agent / redis / pgvector（temp
 | 2 | 12 周指标趋势图 | `docs/w12/trends.svg` |
 | 3 | 12 周原始快照 | `evals/history/`（W1–W12） |
 | 4 | 3 篇根因归因案例 | `docs/w4/cases/` |
-| 5 | 压测 / 混沌 / 安全红队三报告 | `evals/history/2026-W45-w2-load.md`、`docs/w11/chaos-report.md`、`docs/w10/threat-model.md` |
-| 6 | 单 vs 多 Agent 对比实验 | `docs/w9/single-vs-multi-ab.md` |
+| 5 | 压测 / 混沌 / 安全红队三报告 | `evals/history/2026-W45-w2-load.md`、`docs/w11/chaos-report-03.md`、`docs/w10/threat-model-02.md` |
+| 6 | 单 vs 多 Agent 对比实验 | `docs/w9/single-vs-multi-ab-07.md` |
 | 7 | 5 篇线上 incident + runbook | `docs/w11/incidents/`、`ops/RUNBOOK.md` |
 | 8 | 架构图 + ADR + 可跑脚手架 | `docs/architecture-diagram.md`、`docs/adr/`、`evals/scripts/w12/scaffold_drill.py` |
 
@@ -229,14 +229,14 @@ make up        # compose：agent-server / growth-agent / redis / pgvector（temp
 | 想知道 | 读 |
 |---|---|
 | 怎么跑起来、起不来先看哪 | `ops/RUNBOOK.md` |
-| 框架能被 import 什么、注入点在哪 | `docs/w12/framework-api.md` |
+| 框架能被 import 什么、注入点在哪 | `docs/w12/framework-api-02.md` |
 | 一次请求具体怎么走（11 问逐题解答） | `docs/server-question-answers.md` |
-| 为什么这么选、放弃了什么 | `docs/w12/decision-matrix.md`、`docs/adr/`（ADR-001…005） |
+| 为什么这么选、放弃了什么 | `docs/w12/decision-matrix-05.md`、`docs/adr/`（ADR-001…005） |
 | 每周做了什么、踩了什么坑 | `docs/log.md`、`docs/w1/` … `docs/w12/` |
 | 按周复习脚本与测试（W1–W12 逐周清单） | `docs/review-by-week.md`（含已实跑的复习命令） |
-| 怎么对着 JD 讲这个项目 | `docs/interview-feynman.md`（费曼五层）、`docs/w12/interview-prep.md` |
+| 怎么对着 JD 讲这个项目 | `docs/interview-feynman.md`（费曼五层）、`docs/w12/interview-prep-04.md` |
 | 数字怎么复现 | `evals/history/*.json` + `evals/scripts/` |
-| 这东西在技术地图上的位置 | `docs/w12/frontier-notes.md` |
+| 这东西在技术地图上的位置 | `docs/w12/frontier-notes-03.md` |
 
 ## 目录
 
@@ -259,7 +259,7 @@ legacy/                    Temporal 试做（保留但不进 ruff/mypy 范围）
 - **P3 全部不解锁**：前端 / 多语言 / Computer Use / LoRA。ROI 排序在最后，
   按 ROADEMAP §7 判定本周不做，不是"以后再说"。
 - **`api_audit.py` 有四个盲区**：import 了没调用、字符串动态 import、`getattr` 式访问、
-  不校验符号存在性。所以"审计通过"≠"绝对正确"，细节见 `docs/w12/framework-api.md` §7。
+  不校验符号存在性。所以"审计通过"≠"绝对正确"，细节见 `docs/w12/framework-api-02.md` §7。
 - **Decision Matrix 有三处数字与原始报告对不上**（多 Agent 收益、RRF 提升、红队类别数），
   已列进 `docs/interview-feynman.md` 的「不要说」清单。引用任何数字前，先回
   `evals/history/` 核对——包括本 README 自己。

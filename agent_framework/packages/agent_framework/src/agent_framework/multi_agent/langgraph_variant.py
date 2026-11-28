@@ -22,7 +22,7 @@ START → dispatch ─┬→ researcher ─┐
 而 reducer 的默认语义是「合并/追加」，**它不会拒绝一次基于旧快照的写入**。
 把 `SharedState` 交给它，乐观锁就没了。所以这里的 graph state 只剩一个
 路由字段，业务状态留在外面——这不是"没用好框架"，是两套状态机制本来就
-不在同一个抽象层。详见 `docs/w9/langgraph-vs-inhouse.md`。
+不在同一个抽象层。详见 `docs/w9/langgraph-vs-inhouse-05.md`。
 
 依赖：`langgraph` 是**可选依赖**，没装时本模块 import 不报错，
 `LANGRAPH_AVAILABLE` 为 False，测试自动 skip（离线档不受影响）。

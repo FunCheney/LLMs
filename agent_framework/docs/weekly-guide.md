@@ -30,16 +30,16 @@
 |---|---|---|---|---|
 | W1 ✅ | LLM 适配层 + 纵向切片 | tool calling 65%、Python 异步 63% | 3 家+mock 一键切换、conformance 全绿、离线可测 | [`w1/w1-tasks.md`](./w1/w1-tasks.md) + [`w1-day3/4/5`](./w1/) |
 | W2 | 运行底座 + 可观测 + smoke eval | 可观测 39% | 100 并发错误率<1%、可追每次 LLM 耗时、一键部署 | [`w2/w2-tasks.md`](./w2/w2-tasks.md) |
-| W3 | 评测体系 I · Golden Set + Trace | **评测设计 61%（#1）** | `make eval` 出报告、数字可复现 | [`w3/w3-tasks.md`](./w3/w3-tasks.md) |
-| W4 | 评测体系 II · Judge + 门禁 + 归因 | 评测设计 | "改坏了会被拦住"、3 篇量化案例 | [`w4/w4-tasks.md`](./w4/w4-tasks.md) |
-| W5 | 生产 RAG I · 混合检索与重排 | RAG/向量库 44% | Recall@K/MRR 提升 ≥10% | [`w5/w5-tasks.md`](./w5/w5-tasks.md) |
-| W6 | 生产 RAG II · 溯源与增量 | — | 免全量重建、引用准确率 ≥90% | [`w6/w6-tasks.md`](./w6/w6-tasks.md) |
-| W7 | 上下文工程与记忆 | Context Eng +7711% | 20+ 轮不爆、跨会话可回忆、成本下降可量化 | [`w7/w7-tasks.md`](./w7/w7-tasks.md) |
-| W8 | Skills 系统与 MCP | **MCP 54%** | 新增工具不改主流程、调用全审计 | [`w8/w8-tasks.md`](./w8/w8-tasks.md) |
-| W9 | 规划与多智能体 | **多智能体 24%（稀缺③）** | ≥5 步完成率高于 ReAct、单/多 Agent 对比数据 | [`w9/w9-tasks.md`](./w9/w9-tasks.md) |
-| W10 | 内容生成 + 安全护栏 + 首次上线 | 安全、稀缺①③ | 注入全拦截、端到端跑通、**真实上线** | [`w10/w10-tasks.md`](./w10/w10-tasks.md) |
-| W11 | 生产硬化周 | 生产可靠性（稀缺①） | DoD 九条自评、压测+混沌+安全三报告、≥5 条线上修复 | [`w11/w11-tasks.md`](./w11/w11-tasks.md) |
-| W12 | 框架提取、文档与面试 | — | 脚手架 1 天跑通、对着 JD 逐条讲清 | [`w12/w12-tasks.md`](./w12/w12-tasks.md) |
+| W3 | 评测体系 I · Golden Set + Trace | **评测设计 61%（#1）** | `make eval` 出报告、数字可复现 | [`w3/w3-tasks-01.md`](./w3/w3-tasks-01.md) |
+| W4 | 评测体系 II · Judge + 门禁 + 归因 | 评测设计 | "改坏了会被拦住"、3 篇量化案例 | [`w4/w4-tasks-05.md`](./w4/w4-tasks-05.md) |
+| W5 | 生产 RAG I · 混合检索与重排 | RAG/向量库 44% | Recall@K/MRR 提升 ≥10% | [`w5/w5-tasks-01.md`](./w5/w5-tasks-01.md) |
+| W6 | 生产 RAG II · 溯源与增量 | — | 免全量重建、引用准确率 ≥90% | [`w6/w6-tasks-01.md`](./w6/w6-tasks-01.md) |
+| W7 | 上下文工程与记忆 | Context Eng +7711% | 20+ 轮不爆、跨会话可回忆、成本下降可量化 | [`w7/w7-tasks-01.md`](./w7/w7-tasks-01.md) |
+| W8 | Skills 系统与 MCP | **MCP 54%** | 新增工具不改主流程、调用全审计 | [`w8/w8-tasks-01.md`](./w8/w8-tasks-01.md) |
+| W9 | 规划与多智能体 | **多智能体 24%（稀缺③）** | ≥5 步完成率高于 ReAct、单/多 Agent 对比数据 | [`w9/w9-tasks-01.md`](./w9/w9-tasks-01.md) |
+| W10 | 内容生成 + 安全护栏 + 首次上线 | 安全、稀缺①③ | 注入全拦截、端到端跑通、**真实上线** | [`w10/w10-tasks-01.md`](./w10/w10-tasks-01.md) |
+| W11 | 生产硬化周 | 生产可靠性（稀缺①） | DoD 九条自评、压测+混沌+安全三报告、≥5 条线上修复 | [`w11/w11-tasks-01.md`](./w11/w11-tasks-01.md) |
+| W12 | 框架提取、文档与面试 | — | 脚手架 1 天跑通、对着 JD 逐条讲清 | [`w12/w12-tasks-01.md`](./w12/w12-tasks-01.md) |
 
 > ✅ W1 已完成（278 passed / 16 skipped、A1–A14、真机录制待 `.env.local`）。W2–W12 为待执行。
 
@@ -63,3 +63,11 @@
 - 架构契约与 ADR-001~012、扩展点：`./architecture.md`
 - W1 契约细节：`./architecture.md` + `./w1/`
 - 每周合流记录：`./log.md`、`../evals/history/`
+
+## 文档阅读顺序
+
+每周文档已按「总纲 → 口径 → ADR → 实操 → 验收 → 案例」编号，文件名末尾 `-01`、`-02`… 即阅读序：
+
+- W3/W4（跨周连续 13 份）深度解读：`./notes/w3-w4-reading-guide.md`
+- W5–W12（每周独立编号，子目录续接）总览：`./notes/w5-w12-reading-guide.md`
+- 每份文档末尾也有「阅读顺序 N/M」编号块与上下篇链接，可顺着链读。

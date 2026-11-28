@@ -51,7 +51,7 @@ def bigram_coverage(claim: str, context: str) -> float:
       任何中文句子都能凑够单字重合，faithfulness 会恒为 1.0（实测发生过）。
 
     代价是：**改写的正确结论会被判无支撑**。所以它是下界，不是估计——
-    这条写进了 `metric-spec-ragas.md`，报告里必须标明 `method=lexical`。
+    这条写进了 `metric-spec-ragas-07.md`，报告里必须标明 `method=lexical`。
     """
 
     left = _bigrams(claim)

@@ -70,7 +70,7 @@
         "prompt",
         "rag"
       ],
-      "rollback_table": "docs/w11/asset-versions.md §1"
+      "rollback_table": "docs/w11/asset-versions-05.md §1"
     },
     "flags": {
       "registered": [
@@ -124,7 +124,7 @@
       "passed": 2,
       "partial": 7,
       "missing": 0,
-      "file": "docs/w11/dod-self-assessment.md",
+      "file": "docs/w11/dod-self-assessment-06.md",
       "top_gap": "per-task 预算上限 + 超支熔断未做"
     }
   },
@@ -225,7 +225,7 @@
     {
       "item": "SLO 三张图可告警，延迟用 p95，成本区分 estimated",
       "status": "pass",
-      "evidence": "ops/slo.py, ops/alerts.yml, docs/w11/slo-spec.md"
+      "evidence": "ops/slo.py, ops/alerts.yml, docs/w11/slo-spec-02.md"
     },
     {
       "item": "三类故障注入可复现且自愈，≥90% 不崩",
@@ -250,7 +250,7 @@
     {
       "item": "任一失败 trace 只凭 Run Timeline 能讲清",
       "status": "pass",
-      "evidence": "docs/w11/reliability-report.md 的 13 行 Timeline"
+      "evidence": "docs/w11/reliability-report-04.md 的 13 行 Timeline"
     },
     {
       "item": "≥5 篇 incident，各带根因与回归用例",
@@ -275,7 +275,7 @@
     {
       "item": "DoD 九条逐条达标/缺口 + 证据链接",
       "status": "pass",
-      "evidence": "docs/w11/dod-self-assessment.md（2 达标 / 7 部分达标）"
+      "evidence": "docs/w11/dod-self-assessment-06.md（2 达标 / 7 部分达标）"
     },
     {
       "item": "P3 已判定",

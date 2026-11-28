@@ -347,7 +347,7 @@ retrieval.rerank_misconfigured: 检索预算 800ms 不够精排用：……
 
 **值不值得开**：这批语料上实测是负收益（R@1 .7857→.7143、MRR .8628→.8146、p95 +5s，
 两套口径结论一致），所以默认关。换语料或换模型后要重新跑一次 A/B 再决定——
-命令见 `docs/w5/rag-ab-report.md`。
+命令见 `docs/w5/rag-ab-report-07.md`。
 
 ---
 
@@ -675,7 +675,7 @@ docker compose up -d --no-deps --force-recreate growth-agent
 | **401** `AUTH_REQUIRED` | 调用方没带凭据 | 调用方的 header |
 | **401** `AUTH_INVALID` | 凭据不对 | `API_KEYS` 里有没有这个 key |
 | **502** `UPSTREAM_AUTH` | **厂商 key 失效/欠费** | 厂商控制台，不是我们的 key 表 |
-| **400** `CONTENT_BLOCKED` | 输入被护栏拦了 | `violations` 字段；`docs/w10/threat-model.md` |
+| **400** `CONTENT_BLOCKED` | 输入被护栏拦了 | `violations` 字段；`docs/w10/threat-model-02.md` |
 | **422** `CONTENT_BLOCKED` | 产物不合格（缺引用/禁用词） | `violations`；多半是 prompt 或证据质量问题 |
 | **422** `CONTENT_UNQUALIFIED` | 文章阶段失败（无证据/引用体检不过） | `stage` 字段：`evidence` 说明检索没回来 |
 | **202** `APPROVAL_REQUIRED` | 动作等人批 | `approval_id`；用 `/v1/approvals` 列表 |
@@ -690,7 +690,7 @@ docker compose up -d --no-deps --force-recreate growth-agent
 1. **真的在被扫**：`violations` 里出现多个不同 `kind`，来源 IP 集中。
    → 保留拦截；`run_redteam.py` 跑一遍确认规则没被改坏。
 2. **误报变多**：集中在某一类正常业务输入上（例如用户在讨论"系统提示词"这个主题）。
-   → 修规则，**不是**关护栏。关护栏的成本在 `threat-model.md` §5 写了。
+   → 修规则，**不是**关护栏。关护栏的成本在 `threat-model-02.md` §5 写了。
 
 判断依据不是感觉，是 `RequestLog` 里的 `violations` 分布：同一条规则占比 > 80%
 且集中在少数 principal 上，多半是误报；`kind` 分散则是被扫。

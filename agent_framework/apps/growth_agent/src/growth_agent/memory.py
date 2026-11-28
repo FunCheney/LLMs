@@ -149,7 +149,7 @@ class PgVectorMemoryStore:
         if table == KNOWLEDGE_TABLE:
             raise ValueError(
                 f"记忆表不能是知识库表 {KNOWLEDGE_TABLE!r}："
-                f"记忆与知识库必须表级隔离（见 docs/w7/memory-vs-knowledge.md）"
+                f"记忆与知识库必须表级隔离（见 docs/w7/memory-vs-knowledge-02.md）"
             )
         self._dsn = dsn
         self._embedder = embedder

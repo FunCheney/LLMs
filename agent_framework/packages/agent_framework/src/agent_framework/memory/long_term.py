@@ -1,6 +1,6 @@
 """长期记忆（W7 D3）：提取 / 写入 / 检索 / 遗忘 四阶段。
 
-**知识库 vs 记忆的边界**（docs/w7/memory-vs-knowledge.md 的代码侧执行）：
+**知识库 vs 记忆的边界**（docs/w7/memory-vs-knowledge-02.md 的代码侧执行）：
 记忆与文档检索共用 pgvector 底座但**不同表**（namespace 隔离）。混存的
 后果是双向的：事实被当成偏好遗忘掉，偏好被当成事实参与引用。框架侧
 用 `MemoryStore` 协议隔离——实现方必须用独立表，这是接入契约而不是
@@ -329,7 +329,7 @@ class LongTermMemory:
 
         删除传播：store.delete 连向量一起删。**不**用 superseded（那是
         "被顶替但保留审计"）；forget 是"用户/策略要求消失"，两者语义
-        相反——见 docs/w7/memory-vs-knowledge.md 的生命周期一节。
+        相反——见 docs/w7/memory-vs-knowledge-02.md 的生命周期一节。
         """
         now = self._clock()
         targets = [

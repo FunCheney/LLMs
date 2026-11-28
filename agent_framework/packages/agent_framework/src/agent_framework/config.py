@@ -295,7 +295,7 @@ class Settings(BaseSettings):
     retrieval_recall_multiplier: float = Field(default=3.0, ge=1.0)
 
     # 默认 dense，不是 hybrid——这一条是**实测选出来的，不是拍的**。
-    # 2026-11-05 在 28 条正例 / 425 chunk 上跑六档（见 docs/w5/rag-ab-report.md）：
+    # 2026-11-05 在 28 条正例 / 425 chunk 上跑六档（见 docs/w5/rag-ab-report-07.md）：
     # dense R@1 .786 / R@5 .964 / R@10 1.000 / MRR .863 全场最优；
     # hybrid 是 .571 / .893 / .964 / .706。R@1 差 6 条、MRR 差 15.7pp。
     # 原因不在 RRF 本身，而在本语料的中文 BM25 分词质量太差（sparse 单独跑
@@ -313,7 +313,7 @@ class Settings(BaseSettings):
     #   dense + rerank R@1 .7143 / R@10 .9643 / MRR .8146 / nDCG .7233
     # 机制：cross-encoder 偏好"主题邻近的段落"，而 golden 要的是"恰好回答
     # 那一个问题的那一段"，于是把排第一的 chunk 换成了同页邻居
-    # （golden-022 是最干净的证据，见 docs/w5/rag-ab-report.md）。
+    # （golden-022 是最干净的证据，见 docs/w5/rag-ab-report-07.md）。
     #
     # 要开就**同时**设两个值，缺一个都会静默降级（启动时 rerank_preflight()
     # 会把这些不自洽报出来，见 growth_agent/rag.py）：
@@ -374,7 +374,7 @@ class Settings(BaseSettings):
     answer_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
 
     # -- W7：记忆 / 上下文工程 ----------------------------------------- #
-    # 两档开关是实验设计的**变量**（见 docs/w7/context-cost-ab.md 实验二）：
+    # 两档开关是实验设计的**变量**（见 docs/w7/context-cost-ab-05.md 实验二）：
     # off = 关掉长期记忆，"记忆是否值得存在"要靠两档数字回答，不能靠注释。
     # 字段名就叫 memory（env 即 MEMORY），不叫 memory_enabled——开关值
     # 将来可能不止两档（如 "readonly"），布尔名会封死这个演进。

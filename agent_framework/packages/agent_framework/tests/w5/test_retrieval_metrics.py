@@ -166,7 +166,7 @@ def test_settings_override_only_touches_settings(rm: ModuleType) -> None:
 
 
 def test_default_mode_is_dense(rm: ModuleType) -> None:
-    """默认档是 dense——由六档实测选出，不是拍脑袋（见 docs/w5/rag-ab-report.md）。"""
+    """默认档是 dense——由六档实测选出，不是拍脑袋（见 docs/w5/rag-ab-report-07.md）。"""
 
     from agent_framework.config import Settings
 

@@ -143,7 +143,7 @@ def test_contains_can_be_fooled_by_negation() -> None:
 
     "没有结论" 里包含 "结论" —— 这条断言**故意**写下这个行为，
     而不是假装它不存在。关键标准（如"已发布"/post_id）应优先用 `regex`，
-    并在评审时按"模型可能怎么绕过去"想一遍；`skill-spec.md` 的已知缺口
+    并在评审时按"模型可能怎么绕过去"想一遍；`skill-spec-02.md` 的已知缺口
     里记了这条。
     """
 
