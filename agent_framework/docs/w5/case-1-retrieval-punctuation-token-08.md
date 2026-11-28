@@ -1,6 +1,6 @@
 # 案例 1 · 检索层：BM25 把 `？` 当 token，问句类查询被"问题列表段"劫持
 
-- 日期：2026-W45 · 归因层：**检索层**（`docs/w4/root-cause-playbook-09.md` 的 `retrieval_miss`）
+- 日期：2026-W45 · 归因层：**检索层**（`docs/w4/root-cause-playbook-05.md` 的 `retrieval_miss`）
 - 涉及文件：`06_rag/rag_mvp/src/rag_mvp/embedding/tokenizer.py`、`embedding/bm25.py`、`pre_query/`
 - 数据：`data/eval/golden_queries.yaml`（28 正例 / 2 负例）、425 chunk、`bge-m3` 1024 维
 
@@ -98,7 +98,7 @@ return [token.strip().lower() for token in jieba.lcut(text) if token.strip()]
 ## 5. 结论与后续
 
 1. **`retrieval_mode` 默认档改为 `dense`**（`Settings.retrieval_mode`），
-   `hybrid` 保留但默认关；依据见 `docs/w5/adr-w5-retrieval-stack-03.md` D6。
+   `hybrid` 保留但默认关；依据见 `docs/adr/adr-w5-retrieval-stack-03.md` D6。
 2. **分词器缺陷记为 rag_mvp 的待修项**：`tokenize()` 增加"只保留含字母/数字/汉字
    的 token"。修完必须重跑上表四行——混合检索才重新获得竞争力。
    （本案例的 v2/v3 是实验口径，尚未落进 `tokenizer.py`：改它会改变 `bm25.pkl`

@@ -2,7 +2,7 @@
 
 - 日期：2026-11-12（W9 D4）
 - 档位：**认知 + 笔记（默认档）**，不做跨进程 handoff demo。理由见 §6
-- 与 W8 的关系：MCP 在 `docs/w8/adr-w8-mcp-boundary-03.md`，本文只讲它上面那一层
+- 与 W8 的关系：MCP 在 `docs/adr/adr-w8-mcp-boundary-03.md`，本文只讲它上面那一层
 - 相关：`multi_agent/handoff.py`（我们自己的 handoff 消息）
 
 > 本文所有协议事实来自公开规范与综述（a2a-protocol.org、Linux Foundation A2A 项目、
@@ -173,7 +173,7 @@ D4 同时做了两件事，它们**没有关系**：
 容易被混起来的原因：两者都有"任务/节点状态机"这个词。但前者管的是
 一次运行内的调度，后者管的是跨网络的委托与鉴权。把"我们用了 LangGraph"
 当成"我们支持 A2A"，是这一层最常见的误解。
-依赖决策见 `adr-w9-langgraph-dependency-04.md`。
+依赖决策见 `../adr/adr-w9-langgraph-dependency-04.md`。
 
 ---
 

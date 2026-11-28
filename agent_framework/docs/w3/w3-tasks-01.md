@@ -53,7 +53,7 @@
 ### 你要做的事
 - [ ] `docs/w3/metric-spec-02.md`：指标字典（每个指标的定义、数据来源、公式、边界）
 - [ ] `evals/metrics.py`：分层指标的数据结构 + 聚合函数
-- [ ] `docs/w3/adr-w3-eval-scope-03.md`：离线/在线分档 + 复现性约定（钉 alias/温度/seed）
+- [ ] `docs/adr/adr-w3-eval-scope-03.md`：离线/在线分档 + 复现性约定（钉 alias/温度/seed）
 - [ ] 单测：每个指标的边界用例（空结果、全失败、部分缺失 usage）
 
 ### 引导框架
@@ -192,7 +192,7 @@ run_eval.py、一次完整 run 的输出、history json。我会看：**单条�
 - [ ] `tracing/langfuse_exporter.py`：`LangfuseExporter`（实现 W2 的 `TraceExporter`）
 - [ ] 配置走 env（`LANGFUSE_PUBLIC_KEY`/`SECRET_KEY`/`HOST`），缺 key 自动降级 `NoopExporter`
 - [ ] span 树：一次任务 → `llm.call` / `tool.execute` / `task.step` 分层
-- [ ] `docs/w3/adr-w3-trace-backend-04.md`：为什么选它、字段映射、隐私边界
+- [ ] `docs/adr/adr-w3-trace-backend-04.md`：为什么选它、字段映射、隐私边界
 - [ ] 单测：缺 key 降级、异常 span 仍 export、trace_id 串联
 
 ### 引导框架
@@ -289,7 +289,7 @@ class FailureCategory(StrEnum):
 
 | 产出 | 位置 |
 |---|---|
-| 方法论 / ADR | `docs/w3/{metric-spec-02.md,adr-w3-eval-scope-03.md,adr-w3-trace-backend-04.md}` |
+| 方法论 / ADR | `docs/w3/{metric-spec-02.md,../adr/adr-w3-eval-scope-03.md,../adr/adr-w3-trace-backend-04.md}` |
 | 指标层 | `evals/metrics.py` |
 | Golden set | `evals/golden/{golden_v1.jsonl,schema.md}`、`evals/scripts/validate_golden.py` |
 | 批量 runner | `evals/scripts/run_eval.py`、`Makefile`（make eval） |
@@ -307,6 +307,6 @@ class FailureCategory(StrEnum):
 
 ---
 
-> **阅读顺序 1/13** · W3 执行清单（评测体系 I 总纲）
-> **为什么排在这里**：先建立全局观——这周做什么、承接 W1–W2 什么、五个 Day 的骨架与 Gate 验收。后面的指标字典与三份 ADR 都是这份清单里各 Day 的展开。
+> **阅读顺序 1/5** · W3 执行清单（评测体系 I 总纲）
+> **为什么排在这里**：先建立全局观——这周做什么、承接 W1–W2 什么、五个 Day 的骨架与 Gate 验收。后面的指标字典与两份 ADR 都是这份清单里各 Day 的展开。
 > **阅读链**：起点 → 下一篇 `metric-spec-02.md`

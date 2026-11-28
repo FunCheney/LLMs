@@ -58,7 +58,7 @@
 ### 你要做的事
 - [x] `skills/mcp/client.py`：`MCPClient`（连接 server、列出工具、调用工具）
 - [x] `skills/mcp/types.py`：MCP tool 描述 ↔ 内部 `ToolSpec` 的映射
-- [x] `docs/w8/adr-w8-mcp-boundary-03.md`：协议边界 + 为什么 MCP 与 Skill 分层
+- [x] `docs/adr/adr-w8-mcp-boundary-03.md`：协议边界 + 为什么 MCP 与 Skill 分层
 - [x] 单测：工具发现、映射到 ToolSpec、调用超时处理
 
 ### 引导框架
@@ -99,7 +99,7 @@ MCPClient、ADR、映射测试。我会看：是否转成内部 ToolSpec、协�
 - [x] `skills/servers/search_server.py`：搜索 MCP Server（工具：search_web）
 - [x] `skills/servers/fetch_server.py`：抓取 MCP Server（工具：fetch_url）
 - [x] `skills/replay.py`：录制回放（复用 W1 `RecordingTransport` 思路，落 `tests/fixtures/tools/`）
-- [x] `docs/w8/adr-w8-record-replay-04.md`：回放策略 + 数据脱敏
+- [x] `docs/adr/adr-w8-record-replay-04.md`：回放策略 + 数据脱敏
 - [x] 单测：回放命中、录制写入、脱敏
 
 ### 引导框架
@@ -402,7 +402,7 @@ class ActionRuntime:
 | Skill 规范/加载 | `skills/{spec,validator,loader,executor}.py`、`docs/w8/skill-spec-02.md` |
 | 执行边界 | `skills/{sandbox,visibility}.py` |
 | 受控执行 | `skills/{guard,action}.py`（Action Runtime + 三个 badcase 用例） |
-| ADR | `docs/w8/adr-w8-{mcp-boundary,record-replay,action-runtime}.md` |
+| ADR | `docs/adr/adr-w8-{mcp-boundary,record-replay,action-runtime}.md` |
 | 记录 | `evals/history/YYYY-Www.json`、`docs/log.md`（W8 条目 + P3 决策） |
 
 ---

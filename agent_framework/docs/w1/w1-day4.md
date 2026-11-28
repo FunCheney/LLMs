@@ -432,7 +432,7 @@ class StaticRouter:
 - 你要在装饰器之间传递 `retry_count` / `first_token_ms` / `fallback_from`，只能靠在 `StreamEvent` 里塞私有字段或搞 contextvar 隐式通道——**这比不拆更难读**；
 - async generator 的边界上，`yield` 之后的异常无法被外层装饰器捕获重放（这正是 §3.7 禁止的行为）。
 
-所以：**一个编排方法 + 若干职责单一的私有方法**，并把这条决策写进 `docs/adr/ADR-008.md`（或 architecture §9 补一行）。
+所以：**一个编排方法 + 若干职责单一的私有方法**，并把这条决策写进 `docs/architecture.md` §9 的 ADR-008 行（该节 12 条决策只以表格摘要形式存在，没有独立文件）。
 
 ### 7.2 数据结构与签名
 

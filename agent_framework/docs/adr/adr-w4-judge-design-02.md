@@ -104,6 +104,6 @@ judge 一次调用约 600–900 prompt token + 150 output token。按 strong tie
 
 ---
 
-> **阅读顺序 6/13** · ADR-W4-01：Judge 设计
+> **阅读顺序 2/9** · ADR-W4-01：Judge 设计
 > **为什么排在这里**：W4 D1 的技术核心（rubric 锚定、走 gateway、一致性系数才是交付物）。先读它再读 RAGAS 口径——ADR 里"无方差的指标没意义"这个论断，是理解后面为什么要补"可复算的另一半"的前提。文中的规则基线地板（加权 kappa 0.34 / 名义 0.20）是实测数，面试可直接引用。
-> **阅读链**：上一篇 `w4-tasks-05.md` → 下一篇 `metric-spec-ragas-07.md`
+> **阅读链**：上一篇 `../w4/w4-tasks-01.md` → 下一篇 `../w4/metric-spec-ragas-03.md`

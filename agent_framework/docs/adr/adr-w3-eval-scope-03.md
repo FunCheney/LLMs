@@ -100,6 +100,6 @@ runner 逐条 `try/except` 包住，`LLMError` → `CaseStatus.INTERRUPTED`，�
 
 ---
 
-> **阅读顺序 3/13** · ADR-W3-01：评测分档与可复现性
-> **为什么排在这里**：紧跟指标字典读，解释 `metric-spec-02.md` §3/§4 那几条约定"为什么这么定"——判据分离、离线数字不进 quality、钉 alias + 温度 0、单条失败不中断整批。是设计动机层，不是操作层。
-> **阅读链**：上一篇 `metric-spec-02.md` → 下一篇 `adr-w3-trace-backend-04.md`
+> **阅读顺序 3/5** · ADR-W3-01：评测分档与可复现性
+> **为什么排在这里**：紧跟指标字典读，解释 `../w3/metric-spec-02.md` §3/§4 那几条约定"为什么这么定"——判据分离、离线数字不进 quality、钉 alias + 温度 0、单条失败不中断整批。是设计动机层，不是操作层。
+> **阅读链**：上一篇 `../w3/metric-spec-02.md` → 下一篇 `adr-w3-trace-backend-04.md`

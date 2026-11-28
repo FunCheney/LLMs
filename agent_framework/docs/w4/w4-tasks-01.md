@@ -29,7 +29,7 @@
 | D1 | `evals/judge/{rubric.py,llm_judge.py}` + 一致性校验 | `TaskMetrics.judge_score`、gateway | 质量（judge ≥4.0/5） |
 | D2 | `evals/judge/ragas_metrics.py`（faithfulness 等） | golden `references` | 质量（可量化） |
 | D3 | `evals/scripts/regression_gate.py` + 基线快照 | run_eval、history json | 工程（CI 回归门禁） |
-| D4 | `docs/w4/root-cause-playbook-09.md` + 归因脚本 | trace span、FailureCategory | 可观测/质量（可归因） |
+| D4 | `docs/w4/root-cause-playbook-05.md` + 归因脚本 | trace span、FailureCategory | 可观测/质量（可归因） |
 | D5 | 3 篇根因案例 + 合流 | 上述全部 | 证据包第 4 件 |
 
 **唯一主线**：给 capstone 装上"改坏了会被拦住"的护栏，并把失败从"一堆红叉"变成"可归因、可量化、可讲"的案例。**Judge 不是拿 LLM 随便打分**——rubric + 人工一致性校验是本周的技术核心。
@@ -41,7 +41,7 @@
 - [ ] `make eval` 离线档全绿；`evals/history` 有 W2、W3 两个数据点（曲线已连上）
 - [ ] 确认 `config.py` 里 `strong` tier 可用（Judge 走它）；**别在 Judge 里硬编码模型名或自己发 HTTP**
 - [ ] 准备 ≥20 条**人工标注**样本（给 Judge 做一致性校验用，ROADEMAP D1 硬要求）
-- [ ] 读 W3 的 `FailureCategory` 与 `metric-spec-02.md`，确认 UPSTREAM 类不进 judge
+- [ ] 读 W3 的 `FailureCategory` 与 `../w3/metric-spec-02.md`，确认 UPSTREAM 类不进 judge
 
 ---
 
@@ -53,7 +53,7 @@
 - [ ] `evals/judge/rubric.py`：评分维度 + 锚定描述（每个分值配文字，不是只给 1–5）
 - [ ] `evals/judge/llm_judge.py`：`Judge` 协议 + `LLMJudge` 实现（走 gateway）
 - [ ] `evals/scripts/judge_agreement.py`：≥20 条抽样的人工 vs Judge 一致性
-- [ ] `docs/w4/adr-w4-judge-design-06.md`：为什么用强模型、如何防自偏好、成本预算
+- [ ] `docs/adr/adr-w4-judge-design-02.md`：为什么用强模型、如何防自偏好、成本预算
 - [ ] 单测：rubric 解析、Judge 异常降级、温度 0
 
 ### 引导框架
@@ -99,7 +99,7 @@ rubric 全文、LLMJudge、agreement 报告。我会看：分值有没有文字�
 ### 你要做的事
 - [ ] `evals/judge/ragas_metrics.py`：三个指标的计算函数
 - [ ] 与 `TaskMetrics` 对接（新增字段或子结构）
-- [ ] `docs/w4/metric-spec-ragas-07.md`：每个指标的公式与所需输入
+- [ ] `docs/w4/metric-spec-ragas-03.md`：每个指标的公式与所需输入
 - [ ] 单测：无引用、引用不匹配、部分支撑三种边界
 
 ### 引导框架
@@ -136,7 +136,7 @@ def context_precision(question: str, contexts: list[str]) -> float: ...
 - [ ] `evals/scripts/regression_gate.py`：对比当前 metrics 与基线，超阈值退出非 0
 - [ ] `evals/history/baseline.json`：可复现的基线快照（带 commit / 日期 / 模型快照）
 - [ ] 接进 `.github/workflows/ci.yml`（W2 建的 workflow 加一步）
-- [ ] `docs/w4/adr-w4-gate-threshold-08.md`：阈值设定与"允许的合理波动"
+- [ ] `docs/adr/adr-w4-gate-threshold-04.md`：阈值设定与"允许的合理波动"
 - [ ] 单测：劣化触发、波动内不触发、基线缺失处理
 
 ### 引导框架
@@ -177,7 +177,7 @@ regression_gate.py、baseline.json、CI diff、ADR。我会看：相对阈值是
 **目标**：把 W3 的失败分类，变成"能从 trace 定位到具体层"的可操作流程。这是 W5–W11 每次调优的通用方法，也是证据包第 4 件的前置。
 
 ### 你要做的事
-- [ ] `docs/w4/root-cause-playbook-09.md`：四层归因决策树（检索 / 提示词 / 工具 / 模型）
+- [ ] `docs/w4/root-cause-playbook-05.md`：四层归因决策树（检索 / 提示词 / 工具 / 模型）
 - [ ] `evals/scripts/attribute_failure.py`：从一次 trace 自动给"最可能层"提示
 - [ ] 与 `classify_failures.py` 对接（规则分类 → 归因）
 - [ ] 单测：四类样本各命中正确层
@@ -276,11 +276,11 @@ playbook、attribute_failure.py、四类样本输出。我会看：归因是否"
 | 产出 | 位置 |
 |---|---|
 | Judge | `evals/judge/{rubric.py,llm_judge.py}`、`evals/scripts/judge_agreement.py` |
-| RAGAS | `evals/judge/ragas_metrics.py`、`docs/w4/metric-spec-ragas-07.md` |
+| RAGAS | `evals/judge/ragas_metrics.py`、`docs/w4/metric-spec-ragas-03.md` |
 | 门禁 | `evals/scripts/regression_gate.py`、`evals/history/baseline.json`、CI diff |
-| 归因 | `docs/w4/root-cause-playbook-09.md`、`evals/scripts/attribute_failure.py` |
+| 归因 | `docs/w4/root-cause-playbook-05.md`、`evals/scripts/attribute_failure.py` |
 | 案例 | `docs/w4/cases/case-{1,2,3}.md` |
-| ADR | `docs/w4/adr-w4-{judge-design,gate-threshold}.md` |
+| ADR | `docs/adr/adr-w4-{judge-design,gate-threshold}.md` |
 | 记录 | `evals/history/YYYY-Www.json`、`docs/log.md`（W4 条目 + P3 决策） |
 
 ---
@@ -294,6 +294,6 @@ playbook、attribute_failure.py、四类样本输出。我会看：归因是否"
 
 ---
 
-> **阅读顺序 5/13** · W4 执行清单（评测体系 II 总纲）
+> **阅读顺序 1/9** · W4 执行清单（评测体系 II 总纲）
 > **为什么排在这里**：W3 的四个文档建立"怎么量"，W4 这份建立"怎么判、怎么归因"。它的承接面表直接引用 W3 的 `TaskMetrics`/golden/`FailureCategory`/trace，所以必须在 W3 之后读；也是理解后面 Judge、门禁、案例的总纲。
-> **阅读链**：上一篇 `../w3/adr-w3-trace-backend-04.md` → 下一篇 `adr-w4-judge-design-06.md`
+> **阅读链**：上一篇 `../w3/eval-design-rationale-05.md` → 下一篇 `../adr/adr-w4-judge-design-02.md`

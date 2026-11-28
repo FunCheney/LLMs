@@ -2,7 +2,7 @@
 
 | 属性 | 值 |
 |---|---|
-| 编号 | ADR-003 |
+| 编号 | ADR-ARCH-03 |
 | 周次 | W1 |
 | 状态 | Accepted |
 
@@ -24,4 +24,4 @@ W11 混沌 7 场景: calls_after_open == 0; upstream_calls == threshold x chain 
 
 ## 参考
 
-`llm/client.py` ADR-003 注释
+`llm/client.py` 中标注重试归属的注释

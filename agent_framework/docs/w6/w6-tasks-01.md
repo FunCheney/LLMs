@@ -308,7 +308,7 @@ context_assemble、裁剪后编号连续性测试。我会看：裁剪有没有�
 | 增量 | `knowledge/incremental.py` |
 | ACL | `retrieval/acl.py` |
 | 上下文 | `retrieval/context_assemble.py` |
-| 清单/ADR | `docs/w6/rag-tuning-checklist-03.md`、`docs/w6/adr-w6-*.md` |
+| 清单/ADR | `docs/w6/rag-tuning-checklist-03.md`、`docs/adr/adr-w6-*.md` |
 | 记录 | `evals/history/YYYY-Www.json`、`docs/log.md`（W6 条目） |
 
 ---
@@ -322,4 +322,4 @@ context_assemble、裁剪后编号连续性测试。我会看：裁剪有没有�
 
 > **阅读顺序 1/4** · W6 执行清单（生产 RAG II 总纲）
 > **为什么排在这里**：先建立五日骨架与 Gate 6 标准；注意 D3 的 ACL 过滤位置措辞已被 ADR D4 修订为「精排之前」。
-> **阅读链**：起点 → 下一篇 `adr-w6-knowledge-governance-02.md`
+> **阅读链**：起点 → 下一篇 `../adr/adr-w6-knowledge-governance-02.md`

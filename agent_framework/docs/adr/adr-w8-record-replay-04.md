@@ -120,6 +120,6 @@ fixture_key   = sha256(f"{tool}\x00{canonical_args}")[:16]
 
 ---
 
-> **阅读顺序 4/7** · ADR-002：离线档永不打真 API 的回放设计
+> **阅读顺序 4/7** · ADR-W8-002：离线档永不打真 API 的回放设计
 > **为什么排在这里**：承接 ADR-001 的 Recorded 传输，给出可靠性与脱敏/成本口径；是执行层的输入前提。
 > **阅读链**：上一篇 `adr-w8-mcp-boundary-03.md` → 下一篇 `adr-w8-action-runtime-05.md`

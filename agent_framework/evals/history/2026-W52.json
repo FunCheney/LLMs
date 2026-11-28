@@ -136,7 +136,7 @@
     "4_three_guards": "pass（步数/预算/环路三守卫各配反向用例；plan_loop / no_progress / max_steps / max_tokens 都能断言；环路两种形态都抓）",
     "5_budget_accumulates": "pass（250→3 轮 300 token；1000→10 轮 1000 token；budget_left 递减传递；反证用例证明「不是每跳重置」）",
     "6_langgraph_variant": "pass（8 条 parity 用例逐项对齐，含报告正文；差异项 recursion_limit 有实测；取舍结论写在 langgraph-vs-inhouse-05.md，依赖走 extra）",
-    "7_planner_choice_adr": "pass（adr-w9-planner-choice-02.md 对 capstone 五条链路逐条判定，四条明确写「不用 Agent」；另附五条「不该用 Agent」红旗）",
+    "7_planner_choice_adr": "pass（docs/adr/adr-w9-planner-choice-02.md 对 capstone 五条链路逐条判定，四条明确写「不用 Agent」；另附五条「不该用 Agent」红旗）",
     "8_agentic_search": "pass（四个停止原因都能单独断言：enough_evidence / search_budget / low_marginal_yield / duplicate_query；字符 bigram Jaccard 0.8 去重；同义 query 被拦）",
     "9_three_layer_ab": "pass（Outcome/Trajectory/System 三层数字齐全，七档 × 两档；trajectory_eval.py 四指标 + 18 条口径单测；TaskMetrics 已回填）",
     "10_attribution": "pass（差异归因到「记忆机制」：窗口≥回忆距离→1.00，否则 0.80；tool_selection_acc 与 steps_used 在对照间无差异；「分工本身」明确写为无法归因，不外推）",

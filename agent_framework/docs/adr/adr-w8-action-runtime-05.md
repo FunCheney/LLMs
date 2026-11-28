@@ -151,6 +151,6 @@ approver 自己抛异常 → `rejected`（**fail-closed**）。
 
 ---
 
-> **阅读顺序 5/7** · ADR-003：ToolCall 是意图，六阶段受控执行
+> **阅读顺序 5/7** · ADR-W8-003：ToolCall 是意图，六阶段受控执行
 > **为什么排在这里**：执行层的压轴决策，承接前两个 ADR，解释三 badcase 与早期实现错误（skipped 算失败、预警位置）的修正。
-> **阅读链**：上一篇 `adr-w8-record-replay-04.md` → 下一篇 `tool_use-06.md`
+> **阅读链**：上一篇 `adr-w8-record-replay-04.md` → 下一篇 `../w8/tool_use-06.md`

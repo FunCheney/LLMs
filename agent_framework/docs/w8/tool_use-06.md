@@ -99,4 +99,4 @@
 
 > **阅读顺序 6/7** · function calling 通用背景（Tool RAG/Meta-Tool/Registry）
 > **为什么排在这里**：与 ADR 无强依赖的科普笔记，补 Registry/命名空间背景；行业方案未采纳，实际走 skill-spec 的粗粒度裁剪。
-> **阅读链**：上一篇 `adr-w8-action-runtime-05.md` → 下一篇 `w8-acceptance-07.md`
+> **阅读链**：上一篇 `../adr/adr-w8-action-runtime-05.md` → 下一篇 `w8-acceptance-07.md`

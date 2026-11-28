@@ -64,7 +64,7 @@
 - [x] `planner/plan_execute.py`：Plan-and-Execute 实现
 - [x] `planner/react.py`：朴素 ReAct 基线（**对齐 W9 检查点的对照组**，必须实现）
 - [x] `planner/controls.py`：**控制权矩阵 + Autonomy Budget**（`max_steps` / `max_cost` / `max_seconds`）
-- [x] `docs/w9/adr-w9-planner-choice-02.md`：**编排范式选型**（含 Workflow 六模式 + 何时不该用 Agent）
+- [x] `docs/adr/adr-w9-planner-choice-02.md`：**编排范式选型**（含 Workflow 六模式 + 何时不该用 Agent）
 - [x] 单测：计划生成、步骤状态机、失败重规划、三道上限各触发一次
 
 ### 引导框架
@@ -231,7 +231,7 @@ class SearchBudget:
 - [x] 注入一个子任务失败 → 报告标注"证据不足"而非编造（反向验证）
 - [ ] 长任务通过 `/v1/tasks` 走 workflow，短 `chat` 仍直连（边界验证）
       —— **未做**，同上：没有 Temporal 就没有 `/v1/tasks` 的分流。
-      边界判据本身已经写在 `adr-w9-planner-choice-02.md` §3（五条红旗），只是没落地成路由。
+      边界判据本身已经写在 `../adr/adr-w9-planner-choice-02.md` §3（五条红旗），只是没落地成路由。
 - [x] 构造"永远搜不满"的假检索器 → 在 `max_searches` 处停止，不无限循环
 - [x] 同义重复 query 被去重（相似度 > 0.8 不再发起）
 - [x] 报告里 `hypothesis` 与 `evidence` 分区可辨，结论段无未引用断言
@@ -251,7 +251,7 @@ ResearchPlanner、`Gap`/`SearchBudget`、一次调研产物、workflow 接线。
 - [x] `multi_agent/handoff.py`：handoff 消息结构 + 协议
 - [x] `multi_agent/shared_state.py`：共享状态（带版本/预算）
 - [x] `multi_agent/supervisor.py`：调度 + 防死循环/预算守卫
-- [x] `docs/w9/adr-w9-multi-agent-03.md`：何时拆多 Agent、handoff 语义、预算模型
+- [x] `docs/adr/adr-w9-multi-agent-03.md`：何时拆多 Agent、handoff 语义、预算模型
 - [x] 单测：handoff 环路检测、预算超限、共享状态一致性
 
 ### 引导框架
@@ -443,7 +443,7 @@ langgraph-vs-inhouse-05.md、a2a-notes-08.md、对照测试。我会看：对比
 |---|---|
 | 规划器 | `planner/{base,plan_execute,react,research_planner,controls}.py` |
 | 多智能体 | `multi_agent/{roles,handoff,shared_state,supervisor,langgraph_variant}.py` |
-| ADR/笔记 | `docs/w9/adr-w9-{planner-choice,multi-agent}.md`、`docs/w9/langgraph-vs-inhouse-05.md`、`docs/w9/a2a-notes-08.md` |
+| ADR/笔记 | `docs/adr/adr-w9-{planner-choice,multi-agent}.md`、`docs/w9/langgraph-vs-inhouse-05.md`、`docs/w9/a2a-notes-08.md` |
 | 过程评测 | `evals/scripts/trajectory_eval.py`、`evals/metrics.py`（trajectory 四指标） |
 | 对比实验 | `docs/w9/single-vs-multi-ab-07.md`（三层表 + Multi-Trial 表） |
 | 记录 | `evals/history/YYYY-Www.json`、`docs/log.md`（W9 条目） |
@@ -460,4 +460,4 @@ langgraph-vs-inhouse-05.md、a2a-notes-08.md、对照测试。我会看：对比
 
 > **阅读顺序 1/8** · W9 执行清单（规划与多智能体总纲）
 > **为什么排在这里**：先建立五日主线与「别为多 Agent 而多 Agent」的判断框架；其余 ADR、对比与报告都是各 Day 的展开。
-> **阅读链**：起点 → 下一篇 `adr-w9-planner-choice-02.md`
+> **阅读链**：起点 → 下一篇 `../adr/adr-w9-planner-choice-02.md`

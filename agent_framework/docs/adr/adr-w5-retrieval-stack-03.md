@@ -285,6 +285,6 @@ baseline（sparse .250）到 dense（.786）是 **+214%**，MRR 从 .412 到 .86
 
 ---
 
-> **阅读顺序 3/8** · ADR：检索栈选型与「默认关」决策
+> **阅读顺序 3/8** · ADR-W5-01：检索栈选型与「默认关」决策
 > **为什么排在这里**：先拿决策结论（pgvector/bge-m3/RRF 与三组件默认关）再去看证据，后面两份 plan 与 A/B 报告都以它为参照。
-> **阅读链**：上一篇 `plan-review-course-outline-gap-02.md` → 下一篇 `rag-mvp-reuse-assessment-04.md`
+> **阅读链**：上一篇 `../w5/plan-review-course-outline-gap-02.md` → 下一篇 `../w5/rag-mvp-reuse-assessment-04.md`

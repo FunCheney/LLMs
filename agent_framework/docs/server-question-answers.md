@@ -496,7 +496,7 @@ class TaskQueue(Protocol):
 
 - `docs/architecture-diagram.md`：五层 + 依赖方向 + 公共面（W12 定稿，与 `api_audit.py --check` 对齐）
 - `docs/w12/framework-api-02.md`：公共 API 的判据与当前数字（118 模块 / 208 符号 / 0 泄漏）
-- `docs/adr/ADR-001~005.md`：依赖方向、适配层、重试归属、公共面、鉴权与厂商错误的分离
+- `docs/adr/adr-arch-01~05-*.md`：依赖方向、适配层、重试归属、公共面、鉴权与厂商错误的分离
 
 ---
 

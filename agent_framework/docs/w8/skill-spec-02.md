@@ -227,4 +227,4 @@ ok_status: tuple[str, ...] = ("published", "ok", "done")
 
 > **阅读顺序 2/7** · Skill 六层契约与可见面口径
 > **为什么排在这里**：被 tasks 与 acceptance 共同引用的唯一口径，先立契约再读决策与执行细节。
-> **阅读链**：上一篇 `w8-tasks-01.md` → 下一篇 `adr-w8-mcp-boundary-03.md`
+> **阅读链**：上一篇 `w8-tasks-01.md` → 下一篇 `../adr/adr-w8-mcp-boundary-03.md`

@@ -211,7 +211,7 @@ sequenceDiagram
 > 这不是调参问题，是编排范式里没有那个位置。
 
 - 数字：LangGraph 版作为**可选 extra 真跑过对照**（不装就跑不出来，等于没做对照）；
-  实测它的中止原因里多出一个 `recursion_limit`，不在我们的枚举里（`docs/w9/adr-w9-langgraph-dependency-04.md`）。
+  实测它的中止原因里多出一个 `recursion_limit`，不在我们的枚举里（`docs/adr/adr-w9-langgraph-dependency-04.md`）。
 - 追问"那你抄它的调度不就行了"→ 答：调度最容易抄，**守卫的位置抄不来**；
   而且我真正需要的只有两种编排（Plan-and-Execute 与 Workflow），多引 18 个包换不来。
 
@@ -371,7 +371,7 @@ sequenceDiagram
 | 检索：dense R@5 .9643 / hybrid .8571 / rerank 5.4s / rewrite 15.2s | 28 条正例，样本小 | `docs/w5/rag-ab-report-07.md` |
 | 上下文：末轮输入 2758→1630、净成本 −14.8% | 20 轮、qwen3.7-plus、thinking off | `docs/w7/context-cost-ab-05.md` |
 | 多 Agent：coverage 0.8→1.0 由窗口解释；multi_agent = react_w8 = 1.00 | 6 条任务，3 次试验 | `docs/w9/single-vs-multi-ab-07.md` |
-| kappa：加权 .343 / 名义 .200（规则基线，作为下限） | 24 条人工标注 | `docs/w4/adr-w4-judge-design-06.md` |
+| kappa：加权 .343 / 名义 .200（规则基线，作为下限） | 24 条人工标注 | `docs/adr/adr-w4-judge-design-02.md` |
 
 ### 6.2 必须带限定词才说
 

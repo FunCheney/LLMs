@@ -56,7 +56,7 @@
 - [ ] `session/memory.py`：`InMemorySessionStore`（测试/离线用，零依赖）
 - [ ] `session/redis.py`：`RedisSessionStore`（真存储）
 - [ ] `session/__init__.py`：工厂按 `settings` 选实现
-- [ ] `docs/w2/adr-w2-session-boundary.md`：**分层决策记录**（下面给格式）
+- [ ] `docs/adr/adr-w2-session-boundary-01.md`：**分层决策记录**（下面给格式）
 - [ ] 单测：多轮 append/get、会话隔离、aclose
 
 ### 引导框架
@@ -100,7 +100,7 @@ class SessionStore(Protocol):
 - [ ] 重复 append 同一 `request_id` 不产生重复条目
 
 ### 🔍 交给我的锚点
-`SessionStore` 协议签名、`adr-w2-session-boundary.md` 全文、`pytest -k session` 输出。我会看：幂等是否真做了、`provider_meta` 有没有被丢、分层有没有越界。
+`SessionStore` 协议签名、`../adr/adr-w2-session-boundary-01.md` 全文、`pytest -k session` 输出。我会看：幂等是否真做了、`provider_meta` 有没有被丢、分层有没有越界。
 
 ---
 
@@ -312,7 +312,7 @@ compose/Dockerfile、locustfile、load 报告。我会看：压测口径是否�
 | 产出 | 位置 |
 |---|---|
 | 会话层 | `packages/agent_framework/src/agent_framework/session/{base,memory,redis}.py` |
-| 分层决策 | `docs/w2/adr-w2-session-boundary.md` |
+| 分层决策 | `docs/adr/adr-w2-session-boundary-01.md` |
 | 并发/队列 | `.../resilience/{concurrency,errors}.py`、`.../queue/{base,inmemory}.py` |
 | 任务端点 | `.../server/routes_task.py` |
 | trace | `observability.py`（+2 字段）、`.../tracing.py` |

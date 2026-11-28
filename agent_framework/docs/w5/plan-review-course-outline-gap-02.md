@@ -309,4 +309,4 @@ doc1 ch7 和 doc2 一 2 都把"Agent/Workflow/RAG/Chatbot/脚本的边界"当独
 
 > **阅读顺序 2/8** · 课程大纲与 12 周计划的覆盖对齐评审
 > **为什么排在这里**：先于 RAG 细节确定本周在 12 周里的边界与口径基线——它是独立的 W4 时点快照，不依赖后续任何设计决策。
-> **阅读链**：上一篇 `w5-tasks-01.md` → 下一篇 `adr-w5-retrieval-stack-03.md`
+> **阅读链**：上一篇 `w5-tasks-01.md` → 下一篇 `../adr/adr-w5-retrieval-stack-03.md`

@@ -1,6 +1,6 @@
 # 案例 1 · RAGAS 指标结构性为 0：context 用路径字符串冒充正文
 
-- 日期：2026-W47 · 归因层：**引用/数据层**（`docs/w4/root-cause-playbook-09.md` 的检索层下沿）
+- 日期：2026-W47 · 归因层：**引用/数据层**（`docs/w4/root-cause-playbook-05.md` 的检索层下沿）
 - 涉及文件：`evals/scripts/run_eval.py::_contexts`、`evals/judge/ragas_metrics.py`、`evals/judge/text.py`
 
 ## 1. 现象
@@ -52,7 +52,7 @@ return [str(item.get("target", "")) for item in case.references]
 
 改成**二元组覆盖 ≥60%**（`evals/judge/text.py::bigram_coverage`）：
 陈述与原文近似才算支撑。代价是改写的正确结论会被判无支撑 —— 这条写进了
-`metric-spec-ragas-07.md §6`，并用 `test_lexical_support_misses_paraphrase` 锁住，
+`../metric-spec-ragas-03.md §6`，并用 `test_lexical_support_misses_paraphrase` 锁住，
 防止有人为了"好看"把阈值调低。
 
 ## 4. 量化改进
@@ -78,6 +78,6 @@ return [str(item.get("target", "")) for item in case.references]
 
 ---
 
-> **阅读顺序 10/13** · 案例 1：RAGAS 指标结构性为 0
-> **为什么排在这里**：三篇"现象→根因→量化改进"案例的第一篇。它把 `metric-spec-ragas-07.md §6` 的抽象局限变成一次真实排障（路径字符串冒充正文、单字口径把 faithfulness 顶到 1.0），是"指标口径"主题的实例。
-> **阅读链**：上一篇 `../root-cause-playbook-09.md` → 下一篇 `case-2-11.md`
+> **阅读顺序 6/9** · 案例 1：RAGAS 指标结构性为 0
+> **为什么排在这里**：三篇"现象→根因→量化改进"案例的第一篇。它把 `../metric-spec-ragas-03.md §6` 的抽象局限变成一次真实排障（路径字符串冒充正文、单字口径把 faithfulness 顶到 1.0），是"指标口径"主题的实例。
+> **阅读链**：上一篇 `../root-cause-playbook-05.md` → 下一篇 `case-2-07.md`

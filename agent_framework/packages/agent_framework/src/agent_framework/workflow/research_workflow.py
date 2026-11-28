@@ -2,7 +2,7 @@
 
 为什么现在写这个文件
 ----------------
-`docs/w2/adr-w2-session-boundary.md` 的核心结论是"`/v1/chat` 直连，长调研走
+`docs/adr/adr-w2-session-boundary-01.md` 的核心结论是"`/v1/chat` 直连，长调研走
 workflow"。如果这条结论只写在文档里，W9 动手时一定会有人把 `SessionStore` 和
 `LLMGateway` 直接焊进 workflow，或者反过来把 `/v1/chat` 塞进 workflow 换"能续跑"。
 先把 activity 的**签名**钉住，边界就有了可执行的形状。

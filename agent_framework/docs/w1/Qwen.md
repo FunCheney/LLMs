@@ -195,7 +195,7 @@ insufficient_quota | Arrearage | BIL.UserArrears  →  UpstreamAuthError（retry
 > `qwen3.8-flash`，而 Qwen 侧**没有放出 3.8-flash 的带日期快照 ID**。也就是说上面这条
 > 「必须钉快照」在最关键的一档上**当前做不到**，只能 `model: qwen3.8-flash`（alias == wire 名）。
 > 这不是笔误，已记为 ADR-009 附注二。可执行的对策有两条：跨周报告必须手写模型版本号；
-> 或者给每期快照记 `catalog_sha256`（`docs/w4/adr-w4-gate-threshold-08.md` 已有此先例），
+> 或者给每期快照记 `catalog_sha256`（`docs/adr/adr-w4-gate-threshold-04.md` 已有此先例），
 > 用"配置指纹"代替"厂商快照"做可复现锚点。后者的已知瑕疵：`regression_gate.py:346`
 > 哈希的是 `models.yaml` **整个文件的字节**，改一行注释指纹也会变，所以它只能用来发现
 > "配置动过"，不能用来断言"模型没换"。

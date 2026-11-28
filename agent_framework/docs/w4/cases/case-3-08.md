@@ -76,11 +76,11 @@ elif observation.error_code in _RELIABILITY_CODES:
   真要分清需要厂商返回更细的 `refusal` 原因；现在先按"不冤枉模型"处理，并在
   `classify_failures.py` 的注释里写明这是一次判断，不是事实。
 - 遗留：`Interrupted` 本身仍会进 `interrupted_rate`，而门禁只对它告警不阻断
-  （见 `adr-w4-gate-threshold-08.md` D3）。这是有意的：可靠性退化不该阻断合并，
+  （见 `../../adr/adr-w4-gate-threshold-04.md` D3）。这是有意的：可靠性退化不该阻断合并，
   但也不能当作没发生。
 
 ---
 
-> **阅读顺序 12/13** · 案例 3：同一个错误码两处判定相反
-> **为什么排在这里**：三篇案例的收尾，也是"可靠性层"的实例。它回扣 `metric-spec-02.md §1`（interrupted 不进分母）与 `adr-w4-gate-threshold-08.md`（中断只告警）——两处口径一旦分叉，报告就会出现自相矛盾的数字。核心交付物是"唯一码表 + 不变量单测"。
-> **阅读链**：上一篇 `case-2-11.md` → 下一篇 `../w3/w3-w4-eval-rationale-13.md`（理论溯源）
+> **阅读顺序 8/9** · 案例 3：同一个错误码两处判定相反
+> **为什么排在这里**：三篇案例的收尾，也是"可靠性层"的实例。它回扣 `../../w3/metric-spec-02.md §1`（interrupted 不进分母）与 `../../adr/adr-w4-gate-threshold-04.md`（中断只告警）——两处口径一旦分叉，报告就会出现自相矛盾的数字。核心交付物是"唯一码表 + 不变量单测"。
+> **阅读链**：上一篇 `case-2-07.md` → 下一篇 `../w3-w4-eval-rationale-09.md`（理论溯源）

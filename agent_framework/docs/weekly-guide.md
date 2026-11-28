@@ -31,7 +31,7 @@
 | W1 ✅ | LLM 适配层 + 纵向切片 | tool calling 65%、Python 异步 63% | 3 家+mock 一键切换、conformance 全绿、离线可测 | [`w1/w1-tasks.md`](./w1/w1-tasks.md) + [`w1-day3/4/5`](./w1/) |
 | W2 | 运行底座 + 可观测 + smoke eval | 可观测 39% | 100 并发错误率<1%、可追每次 LLM 耗时、一键部署 | [`w2/w2-tasks.md`](./w2/w2-tasks.md) |
 | W3 | 评测体系 I · Golden Set + Trace | **评测设计 61%（#1）** | `make eval` 出报告、数字可复现 | [`w3/w3-tasks-01.md`](./w3/w3-tasks-01.md) |
-| W4 | 评测体系 II · Judge + 门禁 + 归因 | 评测设计 | "改坏了会被拦住"、3 篇量化案例 | [`w4/w4-tasks-05.md`](./w4/w4-tasks-05.md) |
+| W4 | 评测体系 II · Judge + 门禁 + 归因 | 评测设计 | "改坏了会被拦住"、3 篇量化案例 | [`w4/w4-tasks-01.md`](./w4/w4-tasks-01.md) |
 | W5 | 生产 RAG I · 混合检索与重排 | RAG/向量库 44% | Recall@K/MRR 提升 ≥10% | [`w5/w5-tasks-01.md`](./w5/w5-tasks-01.md) |
 | W6 | 生产 RAG II · 溯源与增量 | — | 免全量重建、引用准确率 ≥90% | [`w6/w6-tasks-01.md`](./w6/w6-tasks-01.md) |
 | W7 | 上下文工程与记忆 | Context Eng +7711% | 20+ 轮不爆、跨会话可回忆、成本下降可量化 | [`w7/w7-tasks-01.md`](./w7/w7-tasks-01.md) |
@@ -66,8 +66,8 @@
 
 ## 文档阅读顺序
 
-每周文档已按「总纲 → 口径 → ADR → 实操 → 验收 → 案例」编号，文件名末尾 `-01`、`-02`… 即阅读序：
+每周文档已按「总纲 → 口径 → ADR → 实操 → 验收 → 案例 → 设计复盘」编号，文件名末尾 `-01`、`-02`… 即阅读序；**每个 `wN` 目录独立从 01 编号**，子目录续接父目录：
 
-- W3/W4（跨周连续 13 份）深度解读：`./notes/w3-w4-reading-guide.md`
-- W5–W12（每周独立编号，子目录续接）总览：`./notes/w5-w12-reading-guide.md`
+- W3–W12 全局阅读总览与路线：`./notes/reading-guide.md`
+- W3/W4 六条设计思路（W3 第 05 篇，承上启下进入 W4）：`./w3/eval-design-rationale-05.md`
 - 每份文档末尾也有「阅读顺序 N/M」编号块与上下篇链接，可顺着链读。

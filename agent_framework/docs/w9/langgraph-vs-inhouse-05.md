@@ -125,4 +125,4 @@ W12 若要做"多阶段带人工审批的长流程"，会重新评估。
 
 > **阅读顺序 5/8** · 自研 vs LangGraph 逐格实测对比
 > **为什么排在这里**：ADR-003 显式引用的事实依据；先读决策再看对比细节，注意版本口径与 ADR 的 >=1.0 略有不同。
-> **阅读链**：上一篇 `adr-w9-langgraph-dependency-04.md` → 下一篇 `w9-acceptance-06.md`
+> **阅读链**：上一篇 `../adr/adr-w9-langgraph-dependency-04.md` → 下一篇 `w9-acceptance-06.md`

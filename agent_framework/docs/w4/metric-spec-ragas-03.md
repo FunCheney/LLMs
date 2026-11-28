@@ -91,6 +91,6 @@ context_precision = 相关 context 条数 / context 总数
 
 ---
 
-> **阅读顺序 7/13** · RAGAS 三指标口径（W4 D2）
-> **为什么排在这里**：紧跟 Judge ADR 读，补上"可复算的那一半"。本文的 `metric-spec-ragas-07.md §6` 已知局限（二元组漏同义改写、`context_precision` 在 W5 前只是引用质量代理）是后面案例 1 的直接铺垫。
-> **阅读链**：上一篇 `adr-w4-judge-design-06.md` → 下一篇 `adr-w4-gate-threshold-08.md`
+> **阅读顺序 3/9** · RAGAS 三指标口径（W4 D2）
+> **为什么排在这里**：紧跟 Judge ADR 读，补上"可复算的那一半"。本文的 `metric-spec-ragas-03.md §6` 已知局限（二元组漏同义改写、`context_precision` 在 W5 前只是引用质量代理）是后面案例 1 的直接铺垫。
+> **阅读链**：上一篇 `../adr/adr-w4-judge-design-02.md` → 下一篇 `../adr/adr-w4-gate-threshold-04.md`

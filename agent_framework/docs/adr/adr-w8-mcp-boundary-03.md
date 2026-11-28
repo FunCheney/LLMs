@@ -110,6 +110,6 @@ MCP 的 tool 名只在 server 内唯一。两个 server 都叫 `search_web` 时�
 
 ---
 
-> **阅读顺序 3/7** · ADR-001：MCP 传输协议与 Skill 内部封装的边界
+> **阅读顺序 3/7** · ADR-W8-001：MCP 传输协议与 Skill 内部封装的边界
 > **为什么排在这里**：先划协议边界（业务层不 import MCP），再谈可靠性与执行——顺序不可颠倒；亦被 W9 的 a2a-notes 跨目录引用。
-> **阅读链**：上一篇 `skill-spec-02.md` → 下一篇 `adr-w8-record-replay-04.md`
+> **阅读链**：上一篇 `../w8/skill-spec-02.md` → 下一篇 `adr-w8-record-replay-04.md`

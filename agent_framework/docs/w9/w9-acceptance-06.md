@@ -108,7 +108,7 @@ budget=1000：10 轮 × 100 = 1000 → 第 11 轮前停（max_tokens）
 
 ### #7 选型有依据 — pass
 
-`docs/w9/adr-w9-planner-choice-02.md` 对 capstone 五条链路逐条判定：
+`docs/adr/adr-w9-planner-choice-02.md` 对 capstone 五条链路逐条判定：
 
 | 链路 | 判定 |
 |---|---|

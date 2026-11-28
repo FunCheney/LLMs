@@ -13,7 +13,7 @@
 | `Message.provider_meta`（ADR-007） | `llm/types.py` | 检索引用走 content 或新结构，**别塞 provider_meta**（那是透传给上游的） |
 | `golden_v1.jsonl` 的 `references`/`difficulty` | `evals/golden/` | Recall@K/MRR 与 A/B 实验的标注来源 |
 | `make eval`、`TaskMetrics`、`classify_failures` | `evals/` | D5 的 A/B 对比必须用同一套指标，不许另算 |
-| `root-cause-playbook-09.md` 的"检索层"归因 | `docs/w4/` | 本周终于能真正触发 `retrieval_miss` 归因 |
+| `root-cause-playbook-05.md` 的"检索层"归因 | `docs/w4/` | 本周终于能真正触发 `retrieval_miss` 归因 |
 | `LLMGateway`（编排/计量） | `llm/client.py` | 检索/重排是在调用 gateway **之前**拼 context，不是改 gateway |
 
 > W5 检查点（ROADEMAP）：**Recall@K / MRR 量化提升 ≥ 10%**，有对比报告；capstone 能基于自有资料回答问题。
@@ -41,7 +41,7 @@
 - [ ] 复核 `make eval` 全绿、门禁生效（W4 的护栏先立住，再动 RAG）
 - [ ] 准备 capstone 的「品牌/竞品资料库」原始文档（≥10 份，含可引用的出处）
 - [ ] 确认 embedding 方案：走某厂商 embedding API 还是本地模型——**记进 ADR，别散在代码里**
-- [ ] 通读 W4 `root-cause-playbook-09.md` 的"检索层"一节（本周会真正用到）
+- [ ] 通读 W4 `root-cause-playbook-05.md` 的"检索层"一节（本周会真正用到）
 - [ ] `pgvector` 镜像与连接串写进 `ops/.env.example`，密钥只走 env
 
 ---
@@ -55,7 +55,7 @@
 - [ ] `knowledge/chunking.py`：切分策略（按标题/长度，保留出处元数据）
 - [ ] `knowledge/pgvector_store.py`：`PgVectorStore`（实现 Retriever）
 - [ ] `ops/` compose 加 `postgres`（pgvector 镜像）+ 迁移脚本
-- [ ] `docs/w5/adr-w5-retrieval-stack-03.md`：选型理由 / embedding 方案 / 维度
+- [ ] `docs/adr/adr-w5-retrieval-stack-03.md`：选型理由 / embedding 方案 / 维度
 - [ ] 单测：chunk 元数据完整、存储 upsert/查询
 
 ### 引导框架
@@ -288,7 +288,7 @@ QueryRewriter、成本/延迟数据、单变量对比。我会看：是否走 ga
 | 知识层 | `knowledge/{base,chunking,pgvector_store}.py`、`ops/` compose diff |
 | 检索 | `retrieval/{bm25,hybrid,rerank,pipeline,query_rewrite}.py` |
 | 评测 | `evals/scripts/retrieval_metrics.py`、`docs/w5/rag-ab-report-07.md` |
-| ADR | `docs/w5/adr-w5-retrieval-stack-03.md` |
+| ADR | `docs/adr/adr-w5-retrieval-stack-03.md` |
 | 案例 | 检索层根因案例（回填 `docs/w4/cases/` 或 `docs/w5/`） |
 | 记录 | `evals/history/YYYY-Www.json`、`docs/log.md`（W5 条目） |
 

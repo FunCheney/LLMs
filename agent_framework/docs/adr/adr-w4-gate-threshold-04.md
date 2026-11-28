@@ -67,7 +67,7 @@ W3 已经定了口径（`docs/w3/metric-spec-02.md` §1）：上游 5xx/限流�
 | `latency_p95_ms` | 低好 | 20% + 5ms | 同机两次跑相差 8%~25%（夹具回放，抖动来自进程调度） |
 | `cost_per_task` | 低好 | 15% | 计价核对窗口是 2026-10-29，价格变动的量级通常是 10%~30% |
 | `judge_score` | 高好 | 5% | W4 才有值，先保守；等 3 期数据后再收紧 |
-| `faithfulness` | 高好 | 10% | 词面判定本身有噪声（见 `metric-spec-ragas-07.md` §6） |
+| `faithfulness` | 高好 | 10% | 词面判定本身有噪声（见 `../w4/metric-spec-ragas-03.md` §6） |
 | `tool_error_rate` | 低好 | 50% | 分母小（14 次工具调用），相对波动大 |
 
 `required=False` 的规则在基线缺该指标时跳过，不判 fail——离线档没有 `judge_score`
@@ -93,6 +93,6 @@ W3 已经定了口径（`docs/w3/metric-spec-02.md` §1）：上游 5xx/限流�
 
 ---
 
-> **阅读顺序 8/13** · ADR-W4-02：回归门禁阈值
-> **为什么排在这里**：指标口径与 Judge 都定完后，才谈"什么算劣化到该拦"。本文消费 `metric-spec-02.md` 的分母定义（D3：interrupted 只告警）和 ADR-009 的模型快照约定（D5：基线必须带 snapshot），是前面所有口径的落地闸门。
-> **阅读链**：上一篇 `metric-spec-ragas-07.md` → 下一篇 `root-cause-playbook-09.md`
+> **阅读顺序 4/9** · ADR-W4-02：回归门禁阈值
+> **为什么排在这里**：指标口径与 Judge 都定完后，才谈"什么算劣化到该拦"。本文消费 `../w3/metric-spec-02.md` 的分母定义（D3：interrupted 只告警）和 ADR-009 的模型快照约定（D5：基线必须带 snapshot），是前面所有口径的落地闸门。
+> **阅读链**：上一篇 `../w4/metric-spec-ragas-03.md` → 下一篇 `../w4/root-cause-playbook-05.md`

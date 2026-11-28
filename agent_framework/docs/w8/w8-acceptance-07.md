@@ -141,7 +141,7 @@
 ```
 
 第二条的措辞是刻意的：「schema 允许不等于业务批准」。schema 的 `maximum` 是给模型看的
-契约，业务上限是我们的规矩，两者分开的理由见 `adr-w8-action-runtime-05.md` §4。
+契约，业务上限是我们的规矩，两者分开的理由见 `../adr/adr-w8-action-runtime-05.md` §4。
 
 ### 3.4 审计样本（Gate 要求的字段）
 

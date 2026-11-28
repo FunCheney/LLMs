@@ -302,7 +302,7 @@ EXIT=1
 
 ### 5.1 D1 · 指标定义先于代码
 
-要读的是 `docs/w3/metric-spec-02.md`（指标字典）与 `docs/w3/adr-w3-eval-scope-03.md`（口径与复现约定）。
+要读的是 `docs/w3/metric-spec-02.md`（指标字典）与 `docs/adr/adr-w3-eval-scope-03.md`（口径与复现约定）。
 能跑的是边界用例：
 
 ```bash
@@ -577,7 +577,7 @@ docker compose -f ops/docker-compose.yml down   # 起过容器才需要
 
 | 想读「为什么这么设计」 | 想读「怎么跑」 |
 |---|---|
-| `docs/w2/w2-tasks.md`、`docs/w2/adr-w2-session-boundary.md` | §4 |
-| `docs/w3/w3-tasks-01.md`、`docs/w3/metric-spec-02.md`、`docs/w3/adr-w3-eval-scope-03.md`、`docs/w3/adr-w3-trace-backend-04.md` | §5 |
+| `docs/w2/w2-tasks.md`、`docs/adr/adr-w2-session-boundary-01.md` | §4 |
+| `docs/w3/w3-tasks-01.md`、`docs/w3/metric-spec-02.md`、`docs/adr/adr-w3-eval-scope-03.md`、`docs/adr/adr-w3-trace-backend-04.md` | §5 |
 
 行号会漂，**函数名不会**：本文按函数名与命令定位，不按行号。

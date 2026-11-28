@@ -564,10 +564,10 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `evals/judge/{rubric,llm_judge,stats}.py` + `judge_agreement.py` + `adr-w4-judge-design-06.md` | **一致性系数才是交付物**：没有 kappa 的 Judge 等于随机数，"分数涨了"就无法被追问 |
-| D2 | `evals/judge/{ragas_metrics,text}.py` + `metric-spec-ragas-07.md` + `metrics.RagasScores` | `None ≠ 0`：无 context 返回 None，否则 faithfulness 随数据集构成漂移 |
-| D3 | `regression_gate.py` + `baseline.json` + CI 两步 + `adr-w4-gate-threshold-08.md` | 相对劣化 + 延迟绝对下限；**基线缺失退出 2，不静默放行** |
-| D4 | `root-cause-playbook-09.md` + `attribute_failure.py` | 证据不足判 `unknown`：把"埋点缺失"判成"某层坏了"，团队会去改一个没坏的模块 |
+| D1 | `evals/judge/{rubric,llm_judge,stats}.py` + `judge_agreement.py` + `adr/adr-w4-judge-design-02.md` | **一致性系数才是交付物**：没有 kappa 的 Judge 等于随机数，"分数涨了"就无法被追问 |
+| D2 | `evals/judge/{ragas_metrics,text}.py` + `metric-spec-ragas-03.md` + `metrics.RagasScores` | `None ≠ 0`：无 context 返回 None，否则 faithfulness 随数据集构成漂移 |
+| D3 | `regression_gate.py` + `baseline.json` + CI 两步 + `adr/adr-w4-gate-threshold-04.md` | 相对劣化 + 延迟绝对下限；**基线缺失退出 2，不静默放行** |
+| D4 | `root-cause-playbook-05.md` + `attribute_failure.py` | 证据不足判 `unknown`：把"埋点缺失"判成"某层坏了"，团队会去改一个没坏的模块 |
 | D5 | `docs/w4/cases/case-{1,2,3}.md` + 3 处真实代码改动 | 每篇都有前后数字，且都不是"全绿"——真实性来自取舍被写出来 |
 
 ### 指标变化
@@ -641,10 +641,10 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `docs/w3/metric-spec-02.md` + `evals/metrics.py` + `docs/w3/adr-w3-eval-scope-03.md` | **口径必须先于 runner**：四态机（passed/failed/interrupted/skipped）定完，`success_rate` 的分母才有意义 |
+| D1 | `docs/w3/metric-spec-02.md` + `evals/metrics.py` + `docs/adr/adr-w3-eval-scope-03.md` | **口径必须先于 runner**：四态机（passed/failed/interrupted/skipped）定完，`success_rate` 的分母才有意义 |
 | D2 | `evals/golden/{golden_v1.jsonl,schema.md}` + `validate_golden.py` | 54 条、难度 12/26/16、4 条对抗；校验器对待"重复输入/悬空引用/拼错判据键"零容忍 |
 | D3 | `evals/scripts/{run_eval,offline_fixtures}.py` + `Makefile` 的 `run-eval` | 一条命令出分层指标 + md + json；`--break-case` 让"单条失败不中断"可被反向证明 |
-| D4 | `exporters/langfuse.py` + `server/app.py` 注入点 + `adr-w3-trace-backend-04.md` | **缺 key 返回 Noop 而不是抛错**：否则没有账号的机器连测试都跑不了 |
+| D4 | `exporters/langfuse.py` + `server/app.py` 注入点 + `adr/adr-w3-trace-backend-04.md` | **缺 key 返回 Noop 而不是抛错**：否则没有账号的机器连测试都跑不了 |
 | D5 | `classify_failures.py` + `report_template.md` + 报告自动渲染 | 规则先行：`UPSTREAM` 与 `HALLUCINATION` 混淆是最贵的归因错误 |
 
 ### 指标变化
@@ -697,7 +697,7 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 
 | Day | 产出 | 结论 |
 |---|---|---|
-| D1 | `session/{base,memory,redis,factory}.py` + `workflow/research_workflow.py` + `docs/w2/adr-w2-session-boundary.md` | 幂等键必须三档解析（显式 → contextvar → uuid）；少第三档，脚本与队列消费者一调就误判重复 |
+| D1 | `session/{base,memory,redis,factory}.py` + `workflow/research_workflow.py` + `docs/adr/adr-w2-session-boundary-01.md` | 幂等键必须三档解析（显式 → contextvar → uuid）；少第三档，脚本与队列消费者一调就误判重复 |
 | D2 | `resilience/{concurrency,errors}.py` + `queue/{base,inmemory}.py` + `server/routes_task.py` | 入口过载 `retryable=False`：让 gateway 再重试一次，100 并发立刻变 300（压测直接崩） |
 | D3 | `observability.py`（+`trace_id`/`span_id`）+ `tracing.py`（Span/span()/Exporter） | `trace_id` 必须在中间件生成，放进 `span()` 会让同一请求的多个 span 各拿一个新 trace |
 | D4 | `ops/{Dockerfile,docker-compose.yml,.env.example}` + `evals/scripts/locustfile.py` + 压测报告 | 客户端口径与服务端口径差一个数量级，延迟结论只能取 `RequestLog` |

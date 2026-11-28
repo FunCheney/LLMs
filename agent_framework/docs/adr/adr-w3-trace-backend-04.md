@@ -103,6 +103,6 @@ atexit flush，在 pytest 里很难收干净（`PytestUnraisableExceptionWarning
 
 ---
 
-> **阅读顺序 4/13** · ADR-W3-02：trace 后端选型与隐私边界
+> **阅读顺序 4/5** · ADR-W3-02：trace 后端选型与隐私边界
 > **为什么排在这里**：W3 最后一块（D4 可观测）。读完指标口径与分档约定后，再看 trace 这条线——重点是"只换实现不改协议""缺 key 降级为返回值""默认不上报 prompt 全文"三条决策，后者是 W10 安全审计要查的证据。
-> **阅读链**：上一篇 `adr-w3-eval-scope-03.md` → 下一篇 `../w4/w4-tasks-05.md`（进入 W4）
+> **阅读链**：上一篇 `adr-w3-eval-scope-03.md` → 下一篇 `../w3/eval-design-rationale-05.md`

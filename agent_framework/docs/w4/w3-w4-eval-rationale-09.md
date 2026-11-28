@@ -10,7 +10,7 @@
 
 ---
 
-## 1. 口径先行：`metric-spec-02.md` 写在 runner 之前
+## 1. 口径先行：`metric-spec-02` 写在 runner 之前
 
 **设计**：`docs/w3/metric-spec-02.md` 先定义每个指标的分子/分母/数据来源/边界，之后  
 `evals/metrics.py` 才被允许实现聚合逻辑（W3 D1）。
@@ -227,7 +227,7 @@ ADR-W4-01 D3 是对这个结论的逐字翻译。更系统的机制分析见
 
 **设计**：`faithfulness`（陈述被支撑比例）、`answer_relevancy`（问题实词覆盖）、  
 `context_precision`（context 相关比例）；无 context 一律返回 `None` 不是 `0.0`；  
-默认 `lexical`，`method` 字段必须落盘（`evals/judge/ragas_metrics.py`；metric-spec-ragas-07.md）。
+默认 `lexical`，`method` 字段必须落盘（`evals/judge/ragas_metrics.py`；metric-spec-ragas-03.md）。
 
 **依据**：Es et al.（2024，EACL）是这三个指标的原始定义者。我们的公式与原文  
 **逐项对应**：
@@ -258,7 +258,7 @@ ADR-W4-01 D3 是对这个结论的逐字翻译。更系统的机制分析见
 
 **设计**：`FailureCategory`（规则）→ `attribute()`（结合 span 信号定层）→  
 四层（检索/提示词/工具/模型）。规则分类**先于** LLM 归因，不能反  
-（`evals/scripts/classify_failures.py`、`attribute_failure.py`；root-cause-playbook-09.md）。
+（`evals/scripts/classify_failures.py`、`attribute_failure.py`；root-cause-playbook-05.md）。
 
 **依据（两条线）**：
 
@@ -427,6 +427,6 @@ RAG 失效模式分类学。我们 attribute_failure.py 的归因类别（retrie
 
 ---
 
-> **阅读顺序 13/13** · W3/W4 评测设计的理论依据与文献溯源（收尾）
-> **为什么排在这里**：这份回答"每个设计凭什么"，横跨 W3/W4 全部文档（四态分母→SRE 错误预算、rubric 锚定→BARS、RAGAS 三指标→原文、门禁盯 p95→Tail at Scale）。先读完前面 12 份的具体设计，再回头看理论脉络才不会空转。文末推荐 5 篇必读文献。
-> **阅读链**：上一篇 `../w4/cases/case-3-12.md` → 终点（评测体系闭环）
+> **阅读顺序 9/9** · W3/W4 评测设计的理论依据与文献溯源（收尾）
+> **为什么排在这里**：这份回答"每个设计凭什么"，横跨 W3/W4 全部文档（四态分母→SRE 错误预算、rubric 锚定→BARS、RAGAS 三指标→原文、门禁盯 p95→Tail at Scale）。先读完前面 8 篇的具体设计，再回头看理论脉络才不会空转。文末推荐 5 篇必读文献。
+> **阅读链**：上一篇 `../w4/cases/case-3-08.md` → 终点（评测体系闭环）

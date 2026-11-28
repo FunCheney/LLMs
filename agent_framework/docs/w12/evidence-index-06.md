@@ -9,7 +9,7 @@
 | 5 | 压测+混沌+安全红队三报告 | `docs/w2/` (压测)、`docs/w11/chaos-report-03.md` (混沌)、`docs/w10/security-red-team.md` |
 | 6 | 单/多 Agent 对比实验 | `docs/w9/single-vs-multi-ab-07.md` |
 | 7 | 真实上线记录 (>=5 incident) + runbook | `docs/w11/incidents/`、`ops/RUNBOOK.md` |
-| 8 | 架构图 + ADR + demo | `docs/architecture-diagram.md`、`docs/adr/ADR-001~005.md`、`evals/scripts/scaffold_drill.py` |
+| 8 | 架构图 + ADR + demo | `docs/architecture-diagram.md`、`docs/adr/adr-arch-01~05-*.md`、`evals/scripts/scaffold_drill.py` |
 
 ---
 

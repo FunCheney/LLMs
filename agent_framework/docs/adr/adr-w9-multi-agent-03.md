@@ -191,6 +191,6 @@ supervisor 的角色实现是 `SupervisorRole`，它只有 `pick()`，没有 `ru
 
 ---
 
-> **阅读顺序 3/8** · ADR-002：何时拆多 Agent 与 handoff 语义
+> **阅读顺序 3/8** · ADR-W9-002：何时拆多 Agent 与 handoff 语义
 > **为什么排在这里**：依赖 ADR-001，动机是「何时不拆」；给出预算/环路/共享状态的约束，坦白无真并行。
 > **阅读链**：上一篇 `adr-w9-planner-choice-02.md` → 下一篇 `adr-w9-langgraph-dependency-04.md`

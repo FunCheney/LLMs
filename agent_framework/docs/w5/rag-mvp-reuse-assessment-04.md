@@ -203,4 +203,4 @@ if not referenced_indexes:
 
 > **阅读顺序 4/8** · rag_mvp 复用评估（路径 A/B 与 P0-P2 清单）
 > **为什么排在这里**：两份改造方案都以它为前置：先看清为什么选「改造+桥接」而不是复制，再读具体方案才不会迷失。
-> **阅读链**：上一篇 `adr-w5-retrieval-stack-03.md` → 下一篇 `rag-mvp-refactor-plan-05.md`
+> **阅读链**：上一篇 `../adr/adr-w5-retrieval-stack-03.md` → 下一篇 `rag-mvp-refactor-plan-05.md`
