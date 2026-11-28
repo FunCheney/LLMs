@@ -23,25 +23,34 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from agent_framework import Settings
-from agent_framework.llm import LLMGateway, Message, MessageRole
+from agent_framework.llm import ChatCall, LLMGateway, Message, MessageRole
 from agent_framework.memory import (
-    LongTermMemory,
+    Candidate,
+    EvidenceType,
     MemoryExtractor,
     MemoryItem,
+    MemoryKind,
     MemoryRecord,
-    SummarizerUsage,
-    WorkingMemory,
+    MemoryResult,
+    MemoryScope,
+    Source,
+    StructuredSummary,
+    TargetMemoryRuntime,
     WriteOutcome,
     is_explicit_instruction,
-    make_gateway_summarizer,
 )
-from agent_framework.session import build_session_store
+from agent_framework.memory.compaction import build_messages_from_material
+from agent_framework.memory.schema import utc_now
+
+from growth_agent.memory_target import build_pg_target_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -253,34 +262,116 @@ class PgVectorMemoryStore:
         )
 
 
+def make_target_summarizer(gateway: LLMGateway, *, max_tokens: int = 600) -> Any:
+    """cheap 档结构化摘要器。输出 StructuredSummary 四段，失败退回旧摘要。"""
+
+    async def summarize(
+        previous: StructuredSummary | None, events: Sequence[Any]
+    ) -> StructuredSummary:
+        lines = [
+            f"[{event.seq}] {event.role}: {event.payload[:800]}" for event in events
+        ]
+        prompt = (
+            "把下面的交互历史压缩成结构化 JSON，只输出 JSON，不要其他文字。\n"
+            '格式：{"decisions":[{"content":"...","source_refs":[1]}],'
+            '"verified_observations":[{"content":"...","source_refs":[2]}],'
+            '"failed_attempts":[{"content":"...","source_refs":[3]}],'
+            '"unresolved":["..."]}\n'
+            "source_refs 只能取下面事件方括号里的序号。\n"
+        )
+        if previous is not None:
+            prompt += f"已有摘要：{json.dumps(previous.to_dict(), ensure_ascii=False)}\n"
+        prompt += "\n交互历史：\n" + "\n".join(lines)
+
+        call = ChatCall(
+            messages=[Message(role=MessageRole.USER, content=prompt)],
+            task="chat",
+            model=gateway.catalog.routes["cheap"].primary,
+            opts={"max_tokens": max_tokens, "temperature": 0.2, "thinking": False},
+        )
+        try:
+            outcome = await gateway.chat(call)
+            raw = outcome.response.text or ""
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if match:
+                return StructuredSummary.from_dict(json.loads(match.group(0)))
+        except Exception:  # noqa: BLE001 - 摘要失败保留旧视图
+            logger.warning("target summarizer 失败，保留旧摘要", exc_info=True)
+        return previous or StructuredSummary()
+
+    return summarize
+
+
+def _epoch_of(iso: str) -> float:
+    if not iso:
+        return 0.0
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _to_memory_item(result: MemoryResult) -> MemoryItem:
+    """目标态检索结果 → 生产链路的 MemoryItem 契约。"""
+    return MemoryItem(
+        key=result.predicate or result.subject or result.memory_id,
+        value=result.content,
+        confidence=max(0.0, min(1.0, result.score)),
+        source_session=result.observed_at or "",
+        trust=(
+            "user"
+            if result.evidence_type is EvidenceType.USER_STATEMENT
+            else "external"
+        ),
+        created_at=_epoch_of(result.observed_at),
+    )
+
+
 @dataclass
 class MemoryRuntime:
-    """装配结果。持有需要显式释放的资源（pgvector 连接、线程池）。"""
+    """生产记忆门面：内部是新 TargetMemoryRuntime，对外保持旧门面签名。
 
-    store: PgVectorMemoryStore
-    long_term: LongTermMemory
-    extractor: MemoryExtractor
-    working: WorkingMemory
+    旧门面签名是 `answer.py` / `runtime.py` / 测试假对象共同依赖的契约；
+    直接换成 TargetMemoryRuntime 的 `recall(scope=...)` / `prepare_messages(...)`
+    会让这三处同时失配。这里做一层薄适配，门面背后已经是六表 + 事件日志 +
+    双游标的目标态实现——生产跑的是新系统，不是精简版。
+    """
+
+    target: TargetMemoryRuntime
     gateway: LLMGateway
     settings: Settings
+    extractor: MemoryExtractor
+    scope: MemoryScope
+    _source_seq: int = 0
 
-    async def recall_for_query(self, question: str) -> list[MemoryItem]:
-        """按当前问题召回活跃记忆（受 recall_k 与置信度闸约束）。"""
+    @property
+    def long_term(self) -> MemoryRuntime:
+        """兼容旧穿透点（/v1/memory 与 _brand_profile 已改用门面方法）。"""
+        return self
+
+    async def recall(self, query: str, *, k: int | None = None) -> list[MemoryItem]:
         try:
-            return await self.long_term.recall(
-                question, k=self.settings.memory_recall_k
+            results = await self.target.recall(
+                query,
+                scope=self.scope,
+                k=k or self.settings.memory_recall_k,
             )
-        except Exception:  # noqa: BLE001 - 记忆不可用不挡回答（降级语义）
+            return [_to_memory_item(result) for result in results]
+        except Exception:  # noqa: BLE001
             logger.warning("memory.recall 失败，本次回答不带记忆注入", exc_info=True)
             return []
 
+    async def recall_for_query(self, question: str) -> list[MemoryItem]:
+        """长期记忆召回：按当前 scope 取当前有效版本，失败不挡回答。"""
+        return await self.recall(question)
+
     async def session_view(self, session_id: str) -> list[Message]:
-        """工作记忆视图：[摘要] + 最近原文。失败时退回原样历史——
-        多轮上下文是增强，不是正确性依赖。"""
+        """短期记忆视图：[任务状态] + [结构化摘要] + 摘要之后的完整交互。"""
         try:
-            return await self.working.view(session_id)
+            material = await self.target.context_material(self._task_key(session_id))
+            return build_messages_from_material(material)
         except Exception:  # noqa: BLE001
-            logger.warning("memory.session_view 失败，退回原始历史", exc_info=True)
+            logger.warning("memory.session_view 失败，退回空历史", exc_info=True)
             return []
 
     async def record_turn(
@@ -291,62 +382,100 @@ class MemoryRuntime:
         *,
         request_id: str | None = None,
     ) -> None:
-        """回答落地后的三件事：追加本轮 → 超阈值压缩 → 显式指令才提取。
-
-        追加用 SessionStore 的幂等（同一 request_id 不翻倍）；压缩每轮
-        都调（幂等，未达阈值就是 skipped）；提取只在字面预筛命中时调 LLM。
-        全部失败都只记日志——回答已经给出去了，落地失败不该变成 500。
-        """
+        """回答落地：追加事件 → 最终回答 → 显式指令才提取长期候选。"""
+        del request_id  # 目标态事件用 event_id 幂等，不依赖 request_id
+        task_key = self._task_key(session_id)
         try:
-            await self.working._store.append(  # noqa: SLF001 - 同包内部接线
-                session_id,
+            await self.target.save_user_turn(
+                task_key, Message(role=MessageRole.USER, content=question)
+            )
+            await self.target.on_final_answer(
+                task_key, Message(role=MessageRole.ASSISTANT, content=answer)
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("memory.record_turn: 事件写入失败", exc_info=True)
+            return
+
+        if not self.should_extract(question):
+            return
+        try:
+            await self.extract_and_write(
                 [
                     Message(role=MessageRole.USER, content=question),
                     Message(role=MessageRole.ASSISTANT, content=answer),
                 ],
-                request_id=request_id,
+                source_session=session_id,
             )
         except Exception:  # noqa: BLE001
-            logger.warning("memory.record_turn: 会话追加失败", exc_info=True)
-            return
-
-        try:
-            await self.working.compress(session_id)
-        except Exception:  # noqa: BLE001
-            logger.warning("memory.record_turn: 压缩失败（下一轮会重试）", exc_info=True)
-
-        if self.should_extract(question):
-            messages = [
-                Message(role=MessageRole.USER, content=question),
-                Message(role=MessageRole.ASSISTANT, content=answer),
-            ]
-            try:
-                outcome = await self.extract_and_write(messages, source_session=session_id)
-            except Exception:  # noqa: BLE001
-                logger.warning("memory.record_turn: 提取失败", exc_info=True)
-                return
-            if outcome is not None:
-                logger.info("memory.extract: %s", outcome.as_dict())
+            logger.warning("memory.record_turn: 提取失败", exc_info=True)
 
     def should_extract(self, question: str) -> bool:
-        """提取的字面预筛：只有出现显式记忆指令才调 LLM 提取。"""
         return is_explicit_instruction(question)
 
     async def extract_and_write(
         self, messages: list[Message], *, source_session: str
     ) -> WriteOutcome | None:
-        """提取 → 写入（会话结束或显式触发时调用；answer 链路按预筛触发）。"""
-        try:
-            result = await self.extractor.extract(messages, source_session=source_session)
-        except Exception:  # noqa: BLE001 - 提取失败按空结果处理
-            logger.warning("memory.extract 失败", exc_info=True)
-            return None
+        """提取 → 登记来源 → 目标态候选管线（候选→校验→生效）。"""
+        result = await self.extractor.extract(messages, source_session=source_session)
         if not result.candidates:
             return None
-        return await self.long_term.write(result.candidates)
+
+        self._source_seq += 1
+        source_id = (
+            f"src_{source_session[:24]}_{self._source_seq}_{int(time.time())}"
+        )
+        await self.target.add_source(
+            Source(
+                id=source_id,
+                kind="message",
+                scope=self.scope,
+                created_at=utc_now().isoformat(),
+                excerpt=(
+                    messages[0].content[:200]
+                    if messages and isinstance(messages[0].content, str)
+                    else ""
+                ),
+            )
+        )
+        candidates = tuple(
+            Candidate(
+                kind=MemoryKind.SEMANTIC,
+                subject=item.key,
+                predicate=item.key,
+                content=item.value,
+                evidence_type=(
+                    EvidenceType.USER_STATEMENT
+                    if item.trust == "user"
+                    else EvidenceType.DOCUMENT_CLAIM
+                ),
+                evidence_refs=(source_id,),
+                scope=self.scope,
+                confirmed_by_user=item.confirmed_by_user,
+            )
+            for item in result.candidates
+        )
+        outcomes = await self.target.propose(source_id, candidates)
+        return WriteOutcome(
+            written=sum(1 for outcome in outcomes if outcome.status.value == "active")
+        )
+
+    async def forget_key(self, key: str) -> int:
+        """运维删除：按 predicate/subject 定位并撤回。"""
+        identities = await self.target.list_memories(scope=self.scope)
+        targets = [
+            identity
+            for identity in identities
+            if identity.predicate == key or identity.subject == key
+        ]
+        for identity in targets:
+            await self.target.forget(identity.memory_id, mode="hard")
+        return len(targets)
+
+    def _task_key(self, session_id: str) -> tuple[str, str, str]:
+        return (self.scope.tenant_id, "session", session_id)
 
     def close(self) -> None:
-        self.store.close()
+        self.target.close()
 
 
 def build_memory_runtime(
@@ -356,61 +485,30 @@ def build_memory_runtime(
     embedder: Any,
     session_store: Any = None,
 ) -> MemoryRuntime:
-    """装配记忆链路。同步、慢（建连接），只在启动/惰性装配时调一次。
+    """装配生产记忆运行时——直接使用目标态 TargetMemoryRuntime。
 
-    `embedder` 是**同步**的 bge provider（从检索链路借来复用）；
-    `session_store` 缺省按 Settings 建（memory 后端足够 demo，
-    多副本生产换 redis——`build_session_store` 只认 Settings）。
+    `session_store` 为旧签名保留（新短期四存储走 PG 表），传入不会被使用，
+    W7 的装配调用点因此无需改签名。
     """
+    del session_store
     if embedder is None:
-        raise ValueError(
-            "memory 运行时需要 embedder（dense 检索链路的 bge-m3）。"
-            "sparse 模式没有 embedder，MEMORY=governed 需要配 dense。"
-        )
+        raise ValueError("目标态记忆需要 embedder（dense 检索链路的 bge-m3）")
     dsn_value = settings.pgvector_dsn
     if dsn_value is None:
-        raise ValueError("MEMORY=governed 需要 PGVECTOR_DSN（记忆存 pgvector）")
-    dsn = dsn_value.get_secret_value()
+        raise ValueError("目标态记忆需要 PGVECTOR_DSN")
 
-    store = PgVectorMemoryStore(
-        dsn,
-        embedder,
-        table=settings.memory_table,
-        dimension=getattr(embedder, "dimension", None)
-        or getattr(getattr(embedder, "model", None), "dim", 1024)
-        or 1024,
+    target = build_pg_target_runtime(
+        dsn_value.get_secret_value(),
+        gateway=gateway,
+        embedder=embedder,
+        summarizer=make_target_summarizer(gateway),
+        tenant_id="default",
     )
-    long_term = LongTermMemory(
-        store,
-        min_confidence=settings.memory_min_confidence,
-    )
-    extractor = MemoryExtractor(gateway)
-
-    resolved_store = session_store or build_session_store(settings)
-    # 摘要用量与摘要器共用同一个累计器：压缩是一次真实 LLM 调用，
-    # 不记账就会在成本报告里变成"免费"。
-    summary_usage = SummarizerUsage()
-    working = WorkingMemory(
-        resolved_store,
-        summarizer=make_gateway_summarizer(gateway, usage=summary_usage),
-        token_threshold=settings.working_memory_token_threshold,
-        summarize_after=settings.working_memory_summarize_after,
-        keep_recent_messages=settings.working_memory_keep_recent,
-        summarizer_usage=summary_usage,
-    )
-
-    logger.info(
-        "memory ready: table=%s recall_k=%d min_confidence=%.2f threshold=%dtok",
-        settings.memory_table,
-        settings.memory_recall_k,
-        settings.memory_min_confidence,
-        settings.working_memory_token_threshold,
-    )
+    logger.info("target memory ready: pg six tables + short-term stores")
     return MemoryRuntime(
-        store=store,
-        long_term=long_term,
-        extractor=extractor,
-        working=working,
+        target=target,
         gateway=gateway,
         settings=settings,
+        extractor=MemoryExtractor(gateway),
+        scope=MemoryScope(tenant_id="default"),
     )

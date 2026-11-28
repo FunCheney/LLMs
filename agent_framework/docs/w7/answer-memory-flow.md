@@ -2,7 +2,16 @@
 
 > 一句话：`/v1/answer` 是「检索资料 + 召回记忆 → 生成一条带 `[n]` 出处的答案」；
 > `/v1/memory` 是「看记忆库 / 删一条记忆」。两者共用同一个 `MemoryRuntime`
-> 和同一张 `agent_memories` 表，但**故意不共用失败语义**。
+> 门面，但**故意不共用失败语义**。
+>
+> **⚠️ 2026-11-28 更新：生产已切换到目标态记忆系统。** 门面背后的实现从
+> "单表 `agent_memories` + LongTermMemory/WorkingMemory"变为
+> "`TargetMemoryRuntime` + PG 六表（`mf_*`）+ 短期四表 + 双游标 + 结构化摘要"。
+> 下文凡提到 `agent_memories` / `LongTermMemory.write` 五道闸 / `working._store.append`
+> 的段落，描述的是**历史精简版**，保留供数据迁移与对照实验理解；当前真实状态
+> 以 `docs/w7/design/implementation-gap-analysis.md` 为准。门面签名
+> （`recall_for_query` / `session_view` / `record_turn`）保持不变，所以 answer 层
+> 与失败语义的论述仍然有效。
 >
 > 框架侧（gateway 内部：缓存 / 路由 / 候选链 / 重试 / 熔断）见
 > `packages/agent_framework/data_flow.md`。本文只讲产品层这两条链路，

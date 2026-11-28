@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from agent_framework import ConfigError, current_request_id
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -77,11 +75,8 @@ async def recall(
 async def forget(body: ForgetRequest, request: Request) -> JSONResponse:
     runtime = await ensure_memory(request.app)
 
-    def match_key(record: Any, now: float) -> bool:
-        return record.key == body.key
-
     try:
-        deleted = await runtime.long_term.forget(match_key)
+        deleted = await runtime.forget_key(body.key)
     except Exception as exc:  # noqa: BLE001
         raise ConfigError(f"记忆库删除失败：{exc}") from exc
 

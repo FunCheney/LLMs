@@ -162,9 +162,7 @@ async def _brand_profile(app: FastAPI) -> Any:
         return BrandProfile()
 
     try:
-        items = await memory_runtime.long_term.recall(
-            "品牌调性 禁用词", k=memory_runtime.settings.memory_recall_k
-        )
+        items = await memory_runtime.recall_for_query("品牌调性 禁用词")
     except Exception:  # noqa: BLE001 - 记忆故障不挡内容链路
         logging.getLogger(__name__).warning("品牌记忆召回失败，按默认调性继续", exc_info=True)
         return BrandProfile()
