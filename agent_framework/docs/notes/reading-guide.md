@@ -147,6 +147,7 @@ uv run python evals/scripts/w4/attribute_failure.py
 | `docs/w4/root-cause-playbook-05.md` | 四层归因的实操手册 |
 | `docs/w4/cases/case-{1,2,3}.md` | 「现象 → 根因 → 量化改进」三篇案例 |
 | `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个） |
+| `docs/notes/w3-w4-call-chains.md` | 代码级调用链路：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval` |
 | `ops/RUNBOOK.md` §9 | 一分钟自检：改完代码先跑这个 |
 
 ## 二、W5–W12 编号清单
