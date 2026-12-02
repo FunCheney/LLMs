@@ -1079,8 +1079,12 @@ async def _run(args: argparse.Namespace) -> int:
 
     metrics = aggregate(results)
     # judge 均分只对"评成了"的样本求均值；judge_samples 落盘，读者能判断覆盖率。
-    metrics.judge_score = mean_overall(judged, DEFAULT_RUBRIC) if judged else None
-    metrics.judge_samples = len(judged)
+    # 注意 `judged` 里含 parse_error 的条目（送审过但没评成），所以样本数必须
+    # 先滤一遍：直接写 `len(judged)` 会让报告写"54 条"而实际只有 45 条有分
+    # （W48 实测解析失败率 16.7%，这个差额就是 judge 链路坏掉的条数）。
+    scored = [item for item in judged if item.parse_error is None]
+    metrics.judge_score = mean_overall(scored, DEFAULT_RUBRIC) if scored else None
+    metrics.judge_samples = len(scored)
     judged_alias = getattr(judge, "alias", judge.name) if judge is not None else None
     mode = "online" if args.live else "offline"
     # 默认按 ISO 周；`--week` 用于"提前一周做下周的活"——本仓库 W2 就是这么排的，

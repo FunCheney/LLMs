@@ -7,8 +7,12 @@
    而报告上只写着"质量下降"（ADR-004/009）。
 2. **temperature 恒 0**。评审需要的是同一个答案永远得到同一个分；
    温度 0 也去不掉全部随机性（上游实现有浮点非确定性），但能把方差压到可测。
-3. **解析失败不抛断整批**：记 `parse_error` 与 warning，`overall=None`。
-   54 条里有一条模型没按 JSON 答，不该毁掉整晚的评测——但它也**不能变成 3 分**。
+3. **解析失败先补救一次，仍失败才算"评不了"**：第一次输出不合法 JSON 时，把那段
+   输出作为 assistant 消息回灌，追加一句"只改写格式"的要求再问一次；两次都不行
+   才记 `parse_error`、`overall=None`。补这一步的理由是实测——W48 的 24 条里
+   有 4 条（16.7%）死在 rationale 里未转义的 ASCII 引号上，而这类错误是纯粹的
+   格式问题，不值得丢掉一整个样本。**但补出来的分不会变 3 分**：改写的是格式，
+   不重述评分标准，所以分数还是第一次的判断。
 
 防自偏好
 --------
@@ -49,6 +53,19 @@ __all__ = [
 ]
 
 _LOG = logging.getLogger(__name__)
+
+# 每次评审最多向模型要几次。2 = 首发 + 一次"只修格式"的补救。
+# 不做 3 次的理由：第二次仍拿不到合法 JSON，说明这条 case（长答案 / 满是代码
+# 标识符）对这个模型就是过不去，再问一遍只是把成本乘三，拿到的仍会是 None。
+_MAX_ATTEMPTS = 2
+
+# 补救指令只要求**改写格式**，不重述评分标准：重述会让模型把 rationale 全部
+# 重写一遍，等于花第二次全价买同一句话。
+_REPAIR_PROMPT = (
+    "你上一次的输出无法解析为 JSON：{error}\n"
+    "请把它改写成一个合法的 JSON 对象，分数保持不变，不要加任何解释性文字。\n"
+    "rationale 里不得出现 ASCII 双引号，引述原文或字段名请用「」。"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,60 +154,98 @@ class LLMJudge:
         return self._rubric
 
     async def score(self, case: JudgeCase) -> JudgeResult:
-        call = ChatCall(
-            messages=[
-                Message(role=MessageRole.SYSTEM, content=self._rubric.render()),
-                Message(role=MessageRole.USER, content=_render_user_prompt(case)),
-            ],
-            task=self._task,
-            model=self._alias,
-            # 温度 0：同一答案重复评审要得到同一个分，否则一致性校验没法做。
-            opts={"temperature": 0},
-        )
+        messages = [
+            Message(role=MessageRole.SYSTEM, content=self._rubric.render()),
+            Message(role=MessageRole.USER, content=_render_user_prompt(case)),
+        ]
 
         started = time.perf_counter()
-
-        try:
-            outcome = await self._gateway.chat(call)
-        except LLMError as exc:
-            # 评审失败不是"答案差"。记 parse_error（语义是"这次没评成"），
-            # 让上层把它算成 judge 不可用，而不是 0 分。
-            _LOG.warning("judge 调用失败 case=%s: %s", case.id, exc)
-            return JudgeResult(
-                judge_alias=self._alias,
-                rubric_version=self._rubric.version,
-                parse_error=f"judge 调用失败：{type(exc).__name__}: {exc}",
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
-
-        latency_ms = (time.perf_counter() - started) * 1000
-        response = outcome.response
-        usage = response.usage
         model = self._gateway.catalog.models[self._alias]
+        # 三次尝试的花费要累加：失败的那次同样计费，把它漏掉会让"judge 越不稳定、
+        # 账单越好看"，W11 的成本看板就失去对账意义。
+        prompt_tokens = 0
+        completion_tokens = 0
+        cost = 0.0
+        parse_error: str | None = None
 
-        try:
-            parsed = parse_judge_payload(
-                response.text or "", self._rubric, alias=self._alias
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            call = ChatCall(
+                messages=messages,
+                task=self._task,
+                model=self._alias,
+                # 温度 0：同一答案重复评审要得到同一个分，否则一致性校验没法做。
+                opts={"temperature": 0},
             )
-        except RubricParseError as exc:
-            _LOG.warning("judge 输出不可解析 case=%s: %s", case.id, exc)
+
+            try:
+                outcome = await self._gateway.chat(call)
+            except LLMError as exc:
+                # 评审调用失败不是"答案差"。记 parse_error（语义是"这次没评成"），
+                # 让上层把它算成 judge 不可用，而不是 0 分。网关自己已有重试/降级，
+                # 这里不再叠一层：再包一层只会把"上游 503"变成"judge 打了两次 503"。
+                _LOG.warning("judge 调用失败 case=%s attempt=%d: %s", case.id, attempt, exc)
+
+                return JudgeResult(
+                    judge_alias=self._alias,
+                    rubric_version=self._rubric.version,
+                    parse_error=(
+                        f"judge 调用失败：{type(exc).__name__}: {exc}"
+                        + (f"（补救调用前解析失败：{parse_error}）" if parse_error else "")
+                    ),
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost=round(cost, 6) if cost else None,
+                    currency=model.pricing.currency if cost else None,
+                )
+
+            usage = outcome.response.usage
+            prompt_tokens += usage.input_tokens
+            completion_tokens += usage.output_tokens
+            cost += compute_cost(model.pricing, usage)
+            text = outcome.response.text or ""
+
+            try:
+                parsed = parse_judge_payload(text, self._rubric, alias=self._alias)
+            except RubricParseError as exc:
+                parse_error = str(exc)
+                _LOG.warning(
+                    "judge 输出不可解析 case=%s attempt=%d: %s", case.id, attempt, exc
+                )
+
+                if attempt == _MAX_ATTEMPTS:
+                    break
+
+                messages = [
+                    *messages,
+                    Message(role=MessageRole.ASSISTANT, content=text),
+                    Message(
+                        role=MessageRole.USER,
+                        content=_REPAIR_PROMPT.format(error=exc),
+                    ),
+                ]
+                continue
+
             return JudgeResult(
+                scores=parsed.scores,
                 judge_alias=self._alias,
                 rubric_version=self._rubric.version,
-                parse_error=str(exc),
-                latency_ms=latency_ms,
-                prompt_tokens=usage.input_tokens,
-                completion_tokens=usage.output_tokens,
+                latency_ms=round((time.perf_counter() - started) * 1000, 3),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost=round(cost, 6),
+                currency=model.pricing.currency,
             )
 
+        # 走到这里 = 所有尝试都拿不到合法 JSON。仍然不是 0 分，是"评不了"。
         return JudgeResult(
-            scores=parsed.scores,
             judge_alias=self._alias,
             rubric_version=self._rubric.version,
-            latency_ms=round(latency_ms, 3),
-            prompt_tokens=usage.input_tokens,
-            completion_tokens=usage.output_tokens,
-            cost=compute_cost(model.pricing, usage),
+            parse_error=f"解析失败（共 {_MAX_ATTEMPTS} 次）最后一次：{parse_error}",
+            latency_ms=round((time.perf_counter() - started) * 1000, 3),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost=round(cost, 6),
             currency=model.pricing.currency,
         )
 
@@ -336,27 +391,28 @@ def mean_overall(results: Sequence[JudgeResult], rubric: Rubric) -> float | None
 
 
 def summarize_tokens(results: Sequence[JudgeResult]) -> dict[str, Any]:
-    """judge 自身的成本摘要（W11 成本看板要按 judge / 被测分账）。"""
+    """judge 自身的成本摘要（W11 成本看板要按 judge / 被测分账）。
 
-    usable = [item for item in results if item.parse_error is None]
-    cost = sum(item.cost or 0.0 for item in usable if item.cost is not None)
-    currencies = {item.currency for item in usable if item.currency}
+    **口径是"全部送审条数"，不是"评成了的那些"。** 解析失败的调用同样计费，
+    把它排除在账单外，等于让"judge 越不稳定、报告越省钱"。`calls` 计的是送审
+    条数：重试过的条目在 `parsed` 里只算一条，但它的两次 token 都进了合计。
+    """
+
+    parsed = [item for item in results if item.parse_error is None]
+    cost = sum(item.cost for item in results if item.cost is not None)
+    currencies = {item.currency for item in results if item.currency}
+    latencies = [item.latency_ms for item in results if item.latency_ms is not None]
 
     return {
         "calls": len(results),
-        "parsed": len(usable),
-        "parse_failures": len(results) - len(usable),
-        "prompt_tokens": sum(item.prompt_tokens for item in usable),
-        "completion_tokens": sum(item.completion_tokens for item in usable),
+        "parsed": len(parsed),
+        "parse_failures": len(results) - len(parsed),
+        "prompt_tokens": sum(item.prompt_tokens for item in results),
+        "completion_tokens": sum(item.completion_tokens for item in results),
         "cost": round(cost, 6) if cost else None,
         "currency": next(iter(currencies), None),
         "avg_latency_ms": (
-            round(
-                sum(item.latency_ms or 0.0 for item in usable) / len(usable),
-                3,
-            )
-            if usable
-            else None
+            round(sum(latencies) / len(latencies), 3) if latencies else None
         ),
     }
 

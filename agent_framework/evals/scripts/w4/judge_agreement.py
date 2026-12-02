@@ -7,6 +7,13 @@
 （二次加权 kappa / 三档名义 kappa / Spearman）。低于阈值不是"调高温度"，
 是回去改 rubric——温度只会让分数更随机，不会让它更对。
 
+三道闸门（任一不过即不通过）
+----------------------------
+1. **名义 kappa ≥ 0.40**：一致性本身；
+2. **可用样本 ≥ 20**：校验的是真正进系数的条数，不是标注文件的行数；
+3. **解析失败率 ≤ 10%**：系数只在"评成了"的样本上算，失败率高说明这份系数
+   建在幸存者样本上——W48 实测 4/24，若只看 kappa 会得出"通过"的错误结论。
+
 两种模式
 --------
 - 默认（离线）：`HeuristicJudge`，即关键词规则基线。它给出的是**地板**：
@@ -72,6 +79,12 @@ DEFAULT_MIN_KAPPA = 0.40
 
 # 少于这个数量的一致性系数没有统计意义：20 条里差 2 条就能让 kappa 抖动 0.1。
 MIN_ANNOTATIONS = 20
+
+# 解析失败率上限。**这是幸存者偏差的闸门**：系数只在"评成了"的样本上算，
+# 而失败的那几条往往正是最难判的（长答案、满篇代码标识符）。W48 实测 4/24 =
+# 16.7%，如果只报 kappa 就会得出"judge 通过了"的结论，而实际有六分之一的样本
+# 被悄悄丢掉。超过 10% 就不许算通过——先修链路，再谈一致性。
+MAX_PARSE_FAILURE_RATE = 0.10
 
 
 @dataclass(slots=True)
@@ -216,16 +229,26 @@ async def score_all(
     return rows, results
 
 
-def evaluate_rows(rows: list[Row], *, min_kappa: float) -> dict[str, Any]:
+def evaluate_rows(
+    rows: list[Row],
+    *,
+    min_kappa: float,
+    min_samples: int = MIN_ANNOTATIONS,
+    max_parse_failure_rate: float = MAX_PARSE_FAILURE_RATE,
+) -> dict[str, Any]:
     usable = [row for row in rows if row.judge is not None and row.judge_rounded is not None]
     unavailable = len(rows) - len(usable)
+    parse_failure_rate = round(unavailable / len(rows), 4) if rows else 1.0
 
     if len(usable) < 2:
         return {
             "samples": len(usable),
             "unavailable": unavailable,
+            "parse_failure_rate": parse_failure_rate,
+            "min_samples": min_samples,
+            "max_parse_failure_rate": max_parse_failure_rate,
             "passed": False,
-            "reason": "可用的 judge 结果不足 2 条",
+            "reasons": ["可用的 judge 结果不足 2 条"],
         }
 
     human = [row.human for row in usable]
@@ -236,9 +259,28 @@ def evaluate_rows(rows: list[Row], *, min_kappa: float) -> dict[str, Any]:
     nominal = nominal_kappa([bucket(item) for item in human], [bucket(item) for item in judge_int])
     rho = spearman(human, judge_float)
 
+    # 三个闸门都要过：系数本身、**可用样本数**、解析失败率。第二个是 W48 补的——
+    # `MIN_ANNOTATIONS` 原来只校验标注文件的行数（24），而真正进系数的是可用数
+    # （20）：再失败一条就只剩 19 条算出来的 kappa，脚本却依然"通过"。
+    reasons: list[str] = []
+
+    if nominal < min_kappa:
+        reasons.append(f"名义 kappa {nominal:.4f} < 阈值 {min_kappa}")
+
+    if len(usable) < min_samples:
+        reasons.append(f"可用样本 {len(usable)} < 下限 {min_samples}")
+
+    if parse_failure_rate > max_parse_failure_rate:
+        reasons.append(
+            f"解析失败率 {parse_failure_rate:.2%} > 上限 {max_parse_failure_rate:.0%}"
+            f"（{unavailable}/{len(rows)} 条不可用，系数是幸存者样本上的）"
+        )
+
     return {
         "samples": len(usable),
         "unavailable": unavailable,
+        # 不可用比例必须落进报告：只报 kappa 等于把"丢了多少条"藏起来。
+        "parse_failure_rate": parse_failure_rate,
         "quadratic_weighted_kappa": round(weighted, 4),
         "nominal_kappa": round(nominal, 4),
         "spearman": round(rho, 4),
@@ -247,8 +289,11 @@ def evaluate_rows(rows: list[Row], *, min_kappa: float) -> dict[str, Any]:
         "human_distribution": distribution(human),
         "judge_distribution": distribution(judge_int),
         "min_kappa": min_kappa,
-        # 用名义 kappa 当门禁：它比加权 kappa 严，且不容易被"相邻档宽容"救回来。
-        "passed": nominal >= min_kappa,
+        "min_samples": min_samples,
+        "max_parse_failure_rate": max_parse_failure_rate,
+        # 用名义 kappa 当主门禁：它比加权 kappa 严，且不容易被"相邻档宽容"救回来。
+        "passed": not reasons,
+        "reasons": reasons,
     }
 
 
@@ -258,7 +303,9 @@ def render_report(
     lines = [
         f"# Judge 一致性报告 · {week}（{mode}）",
         "",
-        f"- judge：`{judge_alias}`；rubric：`{DEFAULT_RUBRIC.name}` v{DEFAULT_RUBRIC.version}",
+        # version 本身已带 `w4-` 前缀（`w4-v1`），这里不再补 `v`——否则报告标题
+        # 会写成 `vw4-v1`。
+        f"- judge：`{judge_alias}`；rubric：`{DEFAULT_RUBRIC.name}@{DEFAULT_RUBRIC.version}`",
         f"- 标注文件：`evals/judge/annotations_v1.jsonl`（{len(rows)} 条）",
         f"- 生成时间：{datetime.now(UTC).astimezone().isoformat(timespec='seconds')}",
         "",
@@ -279,6 +326,8 @@ def render_report(
         "|---|---|---|",
         f"| 样本数 | {stats.get('samples', 0)} | 可用 judge 结果 |",
         f"| 不可用 | {stats.get('unavailable', 0)} | judge 报错/解析失败，不计入系数 |",
+        f"| 解析失败率 | {_fmt_rate(stats.get('parse_failure_rate'))} | 上限 "
+        f"{stats.get('max_parse_failure_rate', MAX_PARSE_FAILURE_RATE):.0%}，超了不许算通过 |",
         f"| 二次加权 kappa | {stats.get('quadratic_weighted_kappa', 'n/a')} | 有序，差 1 分轻罚 |",
         f"| 三档名义 kappa | {stats.get('nominal_kappa', 'n/a')} | 门禁用这个（低/中/高） |",
         f"| Spearman | {stats.get('spearman', 'n/a')} | 只看排序 |",
@@ -313,6 +362,13 @@ def render_report(
         f" → **{verdict}**。",
         "",
     ]
+
+    reasons = stats.get("reasons") or []
+
+    if reasons:
+        lines += ["未通过的原因（任一成立即不通过）：", ""]
+        lines += [f"- {item}" for item in reasons]
+        lines += [""]
 
     if not stats.get("passed"):
         lines += [
@@ -381,13 +437,20 @@ async def _run(args: argparse.Namespace) -> int:
         print(json.dumps(stats, ensure_ascii=False, indent=2, default=str))
 
     print(
-        f"\n{stats.get('samples', 0)} 条可用 / {stats.get('unavailable', 0)} 条不可用 · "
+        f"\n{stats.get('samples', 0)} 条可用 / {stats.get('unavailable', 0)} 条不可用"
+        f"（解析失败率 {_fmt_rate(stats.get('parse_failure_rate'))}）· "
         f"加权 kappa {stats.get('quadratic_weighted_kappa', 'n/a')} · "
         f"名义 kappa {stats.get('nominal_kappa', 'n/a')} · "
         f"spearman {stats.get('spearman', 'n/a')} · "
-        f"MAE {stats.get('mae', 'n/a')}"
+        f"MAE {stats.get('mae', 'n/a')} · "
+        # 完全一致率一定要打：W48 那轮名义 kappa 0.61「通过」，而完全一致只有
+        # 25%——只报 kappa 会让读者以为两边分数对得上。
+        f"完全一致 {_fmt_rate(stats.get('exact_match_rate'))}"
     )
     print(f"阈值 {args.min_kappa} → {'通过' if stats.get('passed') else '未通过'}（judge={alias}）")
+
+    for reason in stats.get("reasons") or ():
+        print(f"  · {reason}")
 
     if judge_alias_is_llm(alias):
         # 成本单独打一行：judge 会把评测成本抬上去，W11 的看板要能按 judge/被测分账。
@@ -411,6 +474,12 @@ def judge_alias_is_llm(alias: str) -> bool:
     """`heuristic-keyword` 是规则基线，不该走成本摘要那套话术。"""
 
     return alias != "heuristic-keyword"
+
+
+def _fmt_rate(value: Any) -> str:
+    """比率 → 百分比。None 时给 `n/a`，绝不显示 `0.00%`——那会被读成"零失败"。"""
+
+    return "n/a" if value is None else f"{float(value):.2%}"
 
 
 def main(argv: list[str] | None = None) -> int:

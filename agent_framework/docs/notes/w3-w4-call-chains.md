@@ -167,9 +167,9 @@ flowchart LR
         J3 --> J4{"条数 &lt; 20 ?"}
         J4 -->|是| J5["exit 2<br/>（样本不足的 kappa 会误导）"]
         J4 -->|否| J6["build_cases → score_all(judge)"]
-        J6 --> J7["evaluate_rows(min_kappa)<br/>默认 DEFAULT_MIN_KAPPA = 0.40"]
+        J6 --> J7["evaluate_rows → 三道闸门<br/>名义 kappa ≥ 0.40 / 可用 ≥ 20 / 解析失败率 ≤ 10%"]
         J7 --> J8["写 &lt;week&gt;-judge-agreement.md"]
-        J8 --> J9["exit 0 或 1<br/>（看名义 kappa）"]
+        J8 --> J9["exit 0 或 1<br/>（任一闸门不过即 1）"]
     end
 
     subgraph ATTR["③ attribute_failure.py — 定位问题时才跑"]

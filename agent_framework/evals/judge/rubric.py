@@ -28,6 +28,7 @@ __all__ = [
     "Dimension",
     "JudgeResult",
     "JudgeScore",
+    "RATIONALE_MAX_CHARS",
     "RUBRIC_VERSION",
     "Rubric",
     "RubricParseError",
@@ -35,6 +36,11 @@ __all__ = [
 ]
 
 RUBRIC_VERSION = "w4-v1"
+
+# 单条 rationale 的字数上限，写进 prompt 的硬约束。
+# W48 实测：不加限长时 completion 平均 1451 token/条——四个维度的 JSON 不该这么长，
+# 而写长正是"引号忘了转义"的温床（24 条里 4 条因之一整条作废）。限长同时省钱与降错。
+RATIONALE_MAX_CHARS = 60
 
 # 允许模型把 JSON 包在 ```json fenced block 里：这不是我们要求的格式，
 # 但它是真实世界里最高频的一种"不听话"，为此丢掉整批评测不值得。
@@ -168,6 +174,17 @@ class Rubric:
             "",
             "rationale 必须指向答案里的具体内容（引用原文片段或指出缺失），",
             "不要写“整体不错”这类无法核对的评语。",
+            "",
+            # 下面三条是**格式硬约束**，每一条都对应一次真实事故：W48 的 24 条
+            # 标注里有 4 条（16.7%）判官输出无法解析，报错全是同一句
+            # "Expecting ',' delimiter"——rationale 里引了 "name" / "type" 这类
+            # ASCII 双引号却没转义，字符串提前闭合。写在这里的成本是 4 行 prompt，
+            # 收益是不再静默丢掉六分之一的样本。
+            "格式硬约束（违反会导致整条评审作废）：",
+            f"1. 每个 rationale 不超过 {RATIONALE_MAX_CHARS} 字；",
+            '2. rationale 里不要出现 ASCII 双引号（"）；要引述原文片段或字段名，'
+            "改用中文引号「」；",
+            "3. JSON 的引号与逗号必须是半角 ASCII，字符串内部不许换行。",
         ]
 
         return "\n".join(lines)
@@ -360,7 +377,30 @@ def _extract_json(text: str) -> Any:
             except ValueError:
                 pass
 
-        raise RubricParseError(f"输出不是合法 JSON：{exc}；原文 {text[:120]!r}") from exc
+        raise RubricParseError(_json_error_hint(exc, stripped)) from exc
+
+
+def _json_error_hint(exc: ValueError, text: str) -> str:
+    """把 JSON 解析失败定位到**出错位置**，而不是只给开头 120 字符。
+
+    `JSONDecodeError.pos` 是唯一能直接指认病灶的信息。W48 那 4 条失败的报错
+    都写着 "char 390" 附近，而原文只截了前 120 字符——等于什么都没说，只能
+    靠猜。这里给出 pos ± 40 的窗口：一眼能看出是漏转义的引号、全角逗号，
+    还是被 max_tokens 截断的半个字符串。
+    """
+
+    pos = getattr(exc, "pos", None)
+
+    if isinstance(pos, int) and 0 <= pos <= len(text):
+        left = max(0, pos - 40)
+        right = min(len(text), pos + 40)
+
+        return (
+            f"输出不是合法 JSON：{exc}；"
+            f"出错位置 char {pos}（±40 窗口）：{text[left:right]!r}"
+        )
+
+    return f"输出不是合法 JSON：{exc}；原文 {text[:120]!r}"
 
 
 # --------------------------------------------------------------------------- #
