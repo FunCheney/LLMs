@@ -21,6 +21,8 @@
     uv run python evals/scripts/w4/judge_agreement.py              # 规则基线（零网络）
     uv run python evals/scripts/w4/judge_agreement.py --live       # 真 judge
     uv run python evals/scripts/w4/judge_agreement.py --min-kappa 0.5
+
+    uv run python evals/scripts/w4/judge_agreement.py --live --alias deepseek-flash
 """
 
 from __future__ import annotations
