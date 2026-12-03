@@ -9,7 +9,7 @@ SHELL := /bin/bash
 # 报告期号。默认按 ISO 周，需要写"下周"的报告时 `make run-eval WEEK=2026-W47`。
 WEEK ?= $(shell date +%G-W%V)
 
-.PHONY: help sync test lint type check check-all golden run-eval run-eval-judge gate baseline-snapshot judge-agreement smoke eval baseline up down ps logs load e2e clean
+.PHONY: help sync test lint type prompts check check-all golden run-eval run-eval-judge gate baseline-snapshot judge-agreement smoke eval baseline up down ps logs load e2e clean
 
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -26,7 +26,10 @@ lint: ## ruff
 type: ## mypy
 	uv run mypy
 
-check: lint type test ## 本地门禁：静态检查 + 全量用例
+prompts: ## prompt 资产体检（内容指纹 / 版本唯一 / 场景枚举）
+	uv run python -m agent_framework.prompts --verify
+
+check: lint type prompts test ## 本地门禁：静态检查 + prompt 资产 + 全量用例
 
 smoke: ## 10 条 smoke eval（离线档，model=fixture）
 	uv run python evals/scripts/w2/run_smoke.py

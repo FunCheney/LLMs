@@ -990,6 +990,9 @@ def snapshot(
         "samples": metrics.judge_samples,
         "score": metrics.judge_score,
         "rubric": f"{DEFAULT_RUBRIC.name}@{DEFAULT_RUBRIC.version}",
+        # 只写版本号不够：同一版本号被复用（改了内容没升版本）时，
+        # 两次分数不可比，而版本号看起来一模一样。指纹是唯一证据。
+        "rubric_digest": DEFAULT_RUBRIC.digest,
     }
     payload["ragas"] = {
         "samples": metrics.ragas_samples,

@@ -7,7 +7,7 @@
 |---|---|---|
 | 代码 | 镜像 tag / `GIT_SHA` | 回退 tag（W10 RUNBOOK §10） |
 | 模型 | `models.yaml` 的 alias → 厂商模型名 | 改 alias 指向（换回 cheap/strong） |
-| Prompt | **构造 prompt 的模块源码指纹** | 回退代码（模板现在拼在代码里） |
+| Prompt | 文件 sha256；未外置的退回模块源码指纹 | 切 `PROMPT_PINS`（秒级，不改代码） |
 | 工具/Skill | `SkillSpec.version` + 内容指纹 | 切 version / 回退 spec 文件 |
 | RAG 策略 | 检索参数组的哈希 | 切配置组 |
 | 记忆策略 | `MEMORY` + 后端 | 切 env |
@@ -19,20 +19,27 @@
 
 副作用是版本号不可读（`a3f19c2e`），所以 `AssetVersion.source` 里写清"这个指纹是怎么算的"。
 
-## Prompt 版本目前是"模块源码指纹"，不是"模板指纹"
+## Prompt 版本：分两类，混在一起就等于没算
 
-因为 prompt 是拼在代码里的（`pipeline/seo.py`、`pipeline/style.py`、`answer.py`），
-没有单独的模板文件可以哈希。用模块源码指纹是当下能做到的最诚实版本：
-**改了 prompt 就是改了这几个文件，指纹一定变**。
+`prompt` 这一类现在由两个来源组成，**必须分开记**：
 
-等哪天模板外置成文件，这里改成读文件内容即可——接口（`AssetVersion`）不用动。
-这件事写成缺口，而不是假装"prompt 已有版本管理"。
+| 来源 | name | 指纹覆盖 | 能回答什么 |
+|---|---|---|---|
+| 外置（`prompts/**.md`） | `judge.answer-quality` | 只有 prompt | 只改了 prompt 吗 |
+| 未外置（代码里拼） | `module:growth_agent.…` | prompt + 逻辑 | 这几个文件动过吗 |
+
+第一类是 W12 引入 `agent_framework.prompts.PromptRegistry` 之后的结果：
+内容寻址（sha256 写在 front-matter 里）、可 pin 回滚、场景隔离。
+第二类是历史遗留，**如实标 `module:` 前缀**而不是混进第一类——
+混在一起的话，快照就只能回答"改过没有"，答不了"改的是 prompt 还是逻辑"，
+那正是缺口 1 指的那件事。
 """
 
 from __future__ import annotations
 
 import hashlib
 import importlib
+import logging
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -40,20 +47,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_framework.prompts import PromptError, PromptRegistry
+
 __all__ = [
     "ASSET_KINDS",
     "AssetSnapshot",
     "AssetVersion",
     "capture",
     "content_version",
+    "prompt_versions",
     "skill_drift",
 ]
 
+_LOG = logging.getLogger(__name__)
+
 ASSET_KINDS: tuple[str, ...] = ("code", "model", "prompt", "skill", "rag", "memory")
 
-# 构造 prompt 的模块。**改 prompt 就是改这些文件**，所以指纹取它们。
+# **尚未外置**的 prompt 模块：模板还拼在代码里，所以只能拿源码指纹顶一下。
+# `agent_framework.llm.client` 已从这里移除——它是 HTTP 客户端，不含任何 prompt，
+# 把它算进 prompt 版本等于让"改缓存逻辑"显示成"prompt 改版"。
 PROMPT_MODULES: tuple[str, ...] = (
-    "agent_framework.llm.client",
     "growth_agent.answer",
     "growth_agent.pipeline.seo",
     "growth_agent.pipeline.style",
@@ -65,8 +78,10 @@ def content_version(payload: Any, *, length: int = 8) -> str:
 
     import json
 
-    text = payload if isinstance(payload, str) else json.dumps(
-        payload, sort_keys=True, ensure_ascii=False, default=str
+    text = (
+        payload
+        if isinstance(payload, str)
+        else json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:length]
 
@@ -175,12 +190,58 @@ def model_versions(catalog: Any) -> list[AssetVersion]:
     return versions
 
 
-def prompt_versions(modules: Sequence[str] = PROMPT_MODULES) -> list[AssetVersion]:
-    """prompt 版本 = 构造 prompt 的模块源码指纹。
+def prompt_versions(
+    modules: Sequence[str] = PROMPT_MODULES,
+    *,
+    registry: Any | None = None,
+) -> list[AssetVersion]:
+    """prompt 版本：外置资产读文件指纹，未外置的退回模块源码指纹。
 
-    模块 import 不到（比如只装了框架包、没装产品应用）时**跳过并留痕**，
-    不编一个假版本号出来。
+    两类都用 `kind="prompt"`，但 `name` 不同（`judge.answer-quality` vs
+    `module:growth_agent.pipeline.seo`）——回滚动作与可信度都不一样，
+    混成一个名字会让 `diff()` 报出"prompt 变了"却说不清是哪一类。
+
+    找不到 `prompts/` 时**不编假版本号**：留 warning，让 `missing_kinds`
+    在快照里显形。假装有版本管理比没有更危险。
     """
+
+    versions = _prompt_asset_versions(registry)
+    versions.extend(_inline_prompt_versions(modules))
+    return versions
+
+
+def _prompt_asset_versions(registry: Any | None) -> list[AssetVersion]:
+    """外置 prompt：版本号 = `version#digest`，回滚 = 切 pin。"""
+
+    try:
+        active = registry if registry is not None else PromptRegistry()
+    except PromptError as exc:
+        _LOG.warning("prompt 资产不可读，快照里将缺少这一类：%s", exc)
+        return []
+
+    versions: list[AssetVersion] = []
+
+    for doc in active.docs():
+        previous = doc.supersedes or "<上一版>"
+        versions.append(
+            AssetVersion(
+                kind="prompt",
+                name=doc.id,
+                # 只写 version 不够：同一版本号被改内容时看不出来，带上指纹才唯一。
+                version=f"{doc.version}#{doc.digest[:8]}",
+                source=(
+                    f"{doc.path.relative_to(active.root)} 的 sha256 指纹"
+                    f"（scenes={','.join(doc.scenes)}）"
+                ),
+                rollback=f"PROMPT_PINS={doc.id}@{previous}（进程内生效，不改代码）",
+            )
+        )
+
+    return versions
+
+
+def _inline_prompt_versions(modules: Sequence[str]) -> list[AssetVersion]:
+    """尚未外置的 prompt：只能拿模块源码指纹顶一下，名字加 `module:` 前缀。"""
 
     versions: list[AssetVersion] = []
     for name in modules:
@@ -195,10 +256,10 @@ def prompt_versions(modules: Sequence[str] = PROMPT_MODULES) -> list[AssetVersio
         versions.append(
             AssetVersion(
                 kind="prompt",
-                name=name,
+                name=f"module:{name}",
                 version=content_version(text),
-                source=f"{Path(path).name} 的源码指纹（prompt 拼在代码里）",
-                rollback="回退该模块所在镜像 tag（模板尚未外置，见模块文档缺口）",
+                source=f"{Path(path).name} 的源码指纹（prompt 仍拼在代码里，含周围逻辑）",
+                rollback="回退该模块所在镜像 tag（模板尚未外置）",
             )
         )
     return versions
@@ -301,15 +362,20 @@ def capture(
     catalog: Any | None = None,
     skills: Iterable[Any] = (),
     prompt_modules: Sequence[str] = PROMPT_MODULES,
+    prompt_registry: Any | None = None,
 ) -> AssetSnapshot:
-    """抓一份快照。**六类都要有**，缺了就在 `missing_kinds` 里显形。"""
+    """抓一份快照。**六类都要有**，缺了就在 `missing_kinds` 里显形。
+
+    `prompt_registry` 传进来就用它（测试指向临时目录），不传则自动发现
+    `prompts/`——生产上不该每抓一次快照就重新扫一遍目录。
+    """
 
     versions: list[AssetVersion] = [code_version()]
 
     if catalog is not None:
         versions.extend(model_versions(catalog))
 
-    versions.extend(prompt_versions(prompt_modules))
+    versions.extend(prompt_versions(prompt_modules, registry=prompt_registry))
     versions.extend(skill_versions(skills))
     versions.append(rag_version(settings))
     versions.append(memory_version(settings))

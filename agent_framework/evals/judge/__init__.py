@@ -23,6 +23,7 @@ from evals.judge.rubric import (
     JudgeScore,
     Rubric,
     RubricParseError,
+    load_rubric,
     parse_judge_payload,
 )
 
@@ -39,6 +40,7 @@ __all__ = [
     "Rubric",
     "RubricParseError",
     "build_judge",
+    "load_rubric",
     "mean_overall",
     "parse_judge_payload",
     "summarize_tokens",

@@ -129,9 +129,7 @@ def test_parse_ok() -> None:
     assert result.available
     assert result.judge_alias == "judge-x"
     assert result.score_of("fact") == 4
-    assert result.overall(DEFAULT_RUBRIC) == pytest.approx(
-        4 * 0.4 + 3 * 0.25 + 5 * 0.2 + 4 * 0.15
-    )
+    assert result.overall(DEFAULT_RUBRIC) == pytest.approx(4 * 0.4 + 3 * 0.25 + 5 * 0.2 + 4 * 0.15)
 
 
 def test_parse_accepts_fenced_and_prefixed_output() -> None:
@@ -257,9 +255,7 @@ async def test_llm_judge_uses_strong_route_and_temperature_zero() -> None:
     gateway = _Gateway(_payload())
     judge = LLMJudge(gateway)  # type: ignore[arg-type]
 
-    result = await judge.score(
-        JudgeCase(id="c1", question="MCP 是什么？", answer="一套接入协议")
-    )
+    result = await judge.score(JudgeCase(id="c1", question="MCP 是什么？", answer="一套接入协议"))
 
     assert judge.alias == gateway.catalog.routes["strong"].primary
     assert result.available
@@ -363,9 +359,7 @@ async def test_heuristic_judge_never_claims_to_be_a_llm() -> None:
 
 
 async def test_heuristic_judge_scores_empty_answer_lowest() -> None:
-    result = await HeuristicJudge().score(
-        JudgeCase(id="c1", question="MCP 是什么？", answer="  ")
-    )
+    result = await HeuristicJudge().score(JudgeCase(id="c1", question="MCP 是什么？", answer="  "))
 
     assert {item.score for item in result.scores} == {1}
 
@@ -431,7 +425,7 @@ def test_stats_reject_mismatched_lengths() -> None:
 
 
 def test_empty_sample_raises_instead_of_zero() -> None:
-    """"没有样本"和"完全不一致"是两件事，不能都返回 0。"""
+    """ "没有样本"和"完全不一致"是两件事，不能都返回 0。"""
 
     with pytest.raises(ValueError):
         quadratic_weighted_kappa([], [])
@@ -521,3 +515,70 @@ def test_gate_rejects_low_kappa() -> None:
 
     assert stats["passed"] is False
     assert any("名义 kappa" in item for item in stats["reasons"])
+
+
+# --------------------------------------------------------------------------- #
+# rubric 已外置成文件：改文案不用改代码，但改内容必须改版本
+# --------------------------------------------------------------------------- #
+
+
+def test_default_rubric_comes_from_a_versioned_file() -> None:
+    """版本号与指纹都必须来自文件，不能是代码里的常量。
+
+    常量版本号的失效方式很隐蔽：两周里 `w4-v1` 对应六种内容，
+    报告上的分数变化无法归因，而所有断言都还是绿的。
+    """
+
+    assert DEFAULT_RUBRIC.prompt_ref == "judge.answer-quality@w4-v1"
+    assert len(DEFAULT_RUBRIC.digest) == 12
+    assert DEFAULT_RUBRIC.version != ""
+
+
+def test_rendered_prompt_has_no_unfilled_placeholders() -> None:
+    """`{{low}}` 留在 prompt 里，模型很可能照抄进输出。
+
+    只查 `{{名字}}` 形式：JSON 示例结尾的 `}}}` 是正常闭合，不该误报。
+    """
+
+    import re
+
+    text = DEFAULT_RUBRIC.render()
+
+    assert not re.search(r"\{\{\w+\}\}", text)
+    assert "格式硬约束" in text
+    assert "不超过 60 字" in text
+
+
+def test_render_reports_undefined_variables_instead_of_half_rendering() -> None:
+    rubric = Rubric(
+        name="broken",
+        version="v1",
+        dimensions=DEFAULT_RUBRIC.dimensions,
+        template="{{preamble}}\n{{typo_block}}",
+    )
+
+    with pytest.raises(ValueError, match="未定义的变量"):
+        rubric.render()
+
+
+def test_load_rubric_honours_prompt_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """L1 回滚点。pin 指错必须炸——静默回落到最新版等于回滚失效。"""
+
+    from agent_framework.prompts import PromptPinError
+
+    from evals.judge.rubric import load_rubric
+
+    monkeypatch.setenv("PROMPT_PINS", "judge.answer-quality@w4-v0")
+
+    with pytest.raises(PromptPinError, match="不存在"):
+        load_rubric()
+
+
+def test_load_rubric_with_correct_pin_matches_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evals.judge.rubric import load_rubric
+
+    monkeypatch.setenv(
+        "PROMPT_PINS", f"judge.answer-quality@{DEFAULT_RUBRIC.version}#{DEFAULT_RUBRIC.digest[:6]}"
+    )
+
+    assert load_rubric().digest == DEFAULT_RUBRIC.digest

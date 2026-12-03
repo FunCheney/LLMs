@@ -145,11 +145,13 @@ def test_diff_of_identical_snapshots_is_empty() -> None:
 
 
 def test_rollback_table_has_one_entry_per_present_kind() -> None:
-    snapshot = AssetSnapshot(versions=(
-        AssetVersion("code", "image", "abc", "GIT_SHA", "回退镜像 tag"),
-        AssetVersion("model", "a", "openai:x", "alias", "改 alias"),
-        AssetVersion("model", "b", "openai:y", "alias", "改 alias"),
-    ))
+    snapshot = AssetSnapshot(
+        versions=(
+            AssetVersion("code", "image", "abc", "GIT_SHA", "回退镜像 tag"),
+            AssetVersion("model", "a", "openai:x", "alias", "改 alias"),
+            AssetVersion("model", "b", "openai:y", "alias", "改 alias"),
+        )
+    )
 
     table = rollback_table(snapshot)
 
@@ -180,20 +182,70 @@ def test_skill_fingerprint_changes_when_content_changes() -> None:
 def test_skill_drift_flags_content_changed_without_version_bump() -> None:
     """手填版本号一定会忘——但忘的时候要有人说出来。"""
 
-    drifted = skill_drift([
-        FakeSkill(instructions="旧指令"),
-        FakeSkill(instructions="新指令", version="1"),  # 内容变了、version 没变
-    ])
+    drifted = skill_drift(
+        [
+            FakeSkill(instructions="旧指令"),
+            FakeSkill(instructions="新指令", version="1"),  # 内容变了、version 没变
+        ]
+    )
 
     assert drifted and "seo" in drifted[0]
 
 
 def test_skill_drift_is_silent_when_version_moves_with_content() -> None:
-    assert skill_drift([
-        FakeSkill(instructions="旧指令", version="1"),
-        FakeSkill(instructions="新指令", version="2"),
-    ]) == []
+    assert (
+        skill_drift(
+            [
+                FakeSkill(instructions="旧指令", version="1"),
+                FakeSkill(instructions="新指令", version="2"),
+            ]
+        )
+        == []
+    )
 
 
 def test_skill_drift_is_silent_for_a_single_spec() -> None:
     assert skill_drift([FakeSkill()]) == []
+
+
+# --------------------------------------------------------------------------- #
+# Prompt 资产：外置文件与未外置模块分开记
+# --------------------------------------------------------------------------- #
+
+
+def test_prompt_versions_read_the_asset_file_not_the_module() -> None:
+    """外置之后，prompt 版本必须能回答「这次只改了 prompt 吗」。
+
+    模块源码指纹答不了这个问题——它把 prompt 和周围逻辑混在一个号里。
+    """
+
+    from agent_framework.runtime.assets import prompt_versions
+
+    versions = {item.name: item for item in prompt_versions(modules=())}
+
+    assert "judge.answer-quality" in versions
+    assert versions["judge.answer-quality"].version.startswith("w4-v1#")
+    # 回滚动作必须是切 pin，不是回退镜像
+    assert "PROMPT_PINS=" in versions["judge.answer-quality"].rollback
+
+
+def test_unexiled_prompt_modules_keep_a_module_prefix() -> None:
+    """还在代码里拼的 prompt 如实标 `module:`，不冒充文件资产。"""
+
+    from agent_framework.runtime.assets import prompt_versions
+
+    names = [item.name for item in prompt_versions()]
+
+    assert all(name.startswith("module:") for name in names if name != "judge.answer-quality")
+
+
+def test_missing_prompt_assets_are_reported_not_papered_over(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """找不到 prompts/ 时不许编一个假版本号——少一类就少一条回滚路径。"""
+
+    monkeypatch.setenv("PROMPTS_DIR", str(tmp_path / "nope"))
+
+    snapshot = capture(make_settings(), catalog=make_catalog(["a"]), prompt_modules=())
+
+    assert "prompt" in snapshot.missing_kinds

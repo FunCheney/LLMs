@@ -55,6 +55,7 @@ agent_framework/                         # 仓库根 = uv workspace
 │       │   ├── multi_agent/             # Supervisor / Handoff / SharedState（含 LangGraph 变体）
 │       │   ├── resilience/              # 并发闸门 / 熔断 / 语义缓存 / 幂等 / 降级
 │       │   ├── workflow/ / session/ / queue/ / guardrails/ / exporters/ / runtime/
+│       │   └── prompts/                 # PromptRegistry：front-matter 指纹校验 / pin 解析 / 场景枚举
 │       └── tests/                       # 按周分层 w1/…w12/ + fixtures/ + conftest.py
 ├── apps/
 │   └── growth_agent/                    # 产品包（dogfood 框架）
@@ -67,6 +68,7 @@ agent_framework/                         # 仓库根 = uv workspace
 │           ├── rag.py / tools.py
 │           └── memory.py / memory_target.py  # 记忆门面 + PG adapter
 ├── evals/                               # golden / history / judge / scripts/w1…w12 + metrics
+├── prompts/                             # prompt 资产：{id}@{version}.md，版本与 sha256 在 front-matter
 ├── ops/                                 # Dockerfile / compose / Caddyfile / pgvector / SLO / RUNBOOK
 └── docs/                                # architecture.md / adr/ / notes/ / w1/…w12/ / weekly-guide.md
 ```

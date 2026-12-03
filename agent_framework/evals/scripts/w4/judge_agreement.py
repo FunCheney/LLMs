@@ -305,7 +305,8 @@ def render_report(
         "",
         # version 本身已带 `w4-` 前缀（`w4-v1`），这里不再补 `v`——否则报告标题
         # 会写成 `vw4-v1`。
-        f"- judge：`{judge_alias}`；rubric：`{DEFAULT_RUBRIC.name}@{DEFAULT_RUBRIC.version}`",
+        f"- judge：`{judge_alias}`；rubric：`{DEFAULT_RUBRIC.name}@{DEFAULT_RUBRIC.version}"
+        f"#{DEFAULT_RUBRIC.digest[:8]}`",
         f"- 标注文件：`evals/judge/annotations_v1.jsonl`（{len(rows)} 条）",
         f"- 生成时间：{datetime.now(UTC).astimezone().isoformat(timespec='seconds')}",
         "",

@@ -40,7 +40,7 @@ flowchart TD
     J --> L["逐条 evaluate()"]
     K --> L
     L --> M["aggregate(results) → TaskMetrics"]
-    M --> N["metrics.judge_score = mean_overall(judged, DEFAULT_RUBRIC)<br/>metrics.judge_samples = len(judged)"]
+    M --> N["metrics.judge_score = mean_overall(scored, DEFAULT_RUBRIC)<br/>metrics.judge_samples = len(scored)（只计评成了的）"]
     N --> O["print_table()"]
     O --> P{"--no-write ?"}
     P -->|无| Q["写 evals/history/&lt;week&gt;-eval.json<br/>写 evals/history/&lt;week&gt;-w3-eval.md"]

@@ -6,10 +6,17 @@
 于是 54 条 case 里有 51 条是 4 分，均分 4.1，方差趋近 0 —— 这个分数无法区分
 "好"和"还行"，趋势图上永远是条直线。**一个没有方差的指标等于没有指标。**
 
-所以本模块只为两件事负责：
-1. 把维度、权重、1/3/5 分锚定描述组织成可渲染的 rubric 文本；
-2. 把模型返回的 JSON 解析成 `JudgeResult`，并在结构不符时**明确失败**
+## 内容在文件里，代码只负责装配
+
+维度、权重、锚、prompt 文案全部在 `prompts/judge/answer-quality@w4-v1.md`，
+由 `agent_framework.prompts.PromptRegistry` 加载并核验指纹。本模块只做两件事：
+
+1. 把 `PromptDoc` 组织成可渲染的 `Rubric`（`from_doc`）；
+2. 把模型返回的 JSON 解析成 `JudgeResult`，结构不符时**明确失败**
    （返回 `parse_error` 而不是猜一个中间分）。
+
+这么做是因为：版本号写在代码常量里时，**改内容不会改版本号**。
+两周里 `w4-v1` 可能对应六种内容，报告上的分数变化就无法归因了。
 
 评分区间取 1–5 且只允许整数：小数分（4.3）会让一致性校验失去意义——
 人工标注做不到小数点后一位，kappa 也就无从计算。
@@ -19,9 +26,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from agent_framework.prompts import PromptDoc, PromptRegistry
 
 __all__ = [
     "DEFAULT_RUBRIC",
@@ -29,22 +38,81 @@ __all__ = [
     "JudgeResult",
     "JudgeScore",
     "RATIONALE_MAX_CHARS",
+    "RUBRIC_PROMPT_ID",
     "RUBRIC_VERSION",
     "Rubric",
     "RubricParseError",
+    "load_rubric",
     "parse_judge_payload",
 ]
 
-RUBRIC_VERSION = "w4-v1"
+# 默认加载哪一份 prompt 资产。改这里等于换评分尺，属于需要评审的改动。
+RUBRIC_PROMPT_ID = "judge.answer-quality"
 
-# 单条 rationale 的字数上限，写进 prompt 的硬约束。
-# W48 实测：不加限长时 completion 平均 1451 token/条——四个维度的 JSON 不该这么长，
+# 单条 rationale 的字数上限。文件里没写时的兜底值——
+# W48 实测：不加限长时 completion 平均 1451 token/条，四个维度的 JSON 不该这么长，
 # 而写长正是"引号忘了转义"的温床（24 条里 4 条因之一整条作废）。限长同时省钱与降错。
 RATIONALE_MAX_CHARS = 60
 
 # 允许模型把 JSON 包在 ```json fenced block 里：这不是我们要求的格式，
 # 但它是真实世界里最高频的一种"不听话"，为此丢掉整批评测不值得。
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+
+# 模板变量：双花括号。用双括号是为了不与 JSON 示例里的单花括号打架——
+# prompt 正文里必然出现 `{"scores": {...}}`，单括号占位会被自己替换掉。
+_TEMPLATE_VAR = re.compile(r"\{\{(\w+)\}\}")
+
+# 文件没给 template 时的骨架。**只含装配逻辑，不含评分口径**：
+# 口径（说什么）在文件里，骨架（怎么拼）在这里。
+_DEFAULT_TEMPLATE = """{{preamble}}
+
+评分维度和锚定描述：
+{{dimensions}}
+
+只输出一个 JSON 对象，不要任何解释性前后缀：
+{{json_shape}}
+
+{{footer}}
+
+格式硬约束（违反会导致整条评审作废）：
+{{format_rules}}"""
+
+_DEFAULT_BLOCKS: dict[str, Any] = {
+    "preamble": [
+        "你是严格的答案质量评审员。按下面的维度和分值锚给答案打分。",
+        "分值范围 {{low}}–{{high}} 的整数，不许给小数。",
+    ],
+    "footer": [
+        "rationale 必须指向答案里的具体内容（引用原文片段或指出缺失），",
+        "不要写“整体不错”这类无法核对的评语。",
+    ],
+    "format_rules": [
+        "每个 rationale 不超过 {{rationale_max_chars}} 字；",
+        'rationale 里不要出现 ASCII 双引号（"）；要引述原文片段或字段名，改用中文引号「」；',
+        "JSON 的引号与逗号必须是半角 ASCII，字符串内部不许换行。",
+    ],
+}
+
+
+def _fill_block(value: Any, mapping: Mapping[str, str]) -> str:
+    """把块值渲染成文本。
+
+    list 逐项渲染后换行拼接：文件里写数组是为了可读（一条约束一行），
+    渲染时就是普通的换行文本——模型不会因为看到 YAML 数组标记而多给分。
+
+    未知变量**保留原样**，由 `Rubric.render()` 统一检查并报错：
+    在这里抛错拿不到"哪个变量没定义"的全貌，只能一次报一个。
+    """
+
+    if isinstance(value, str | int | float):
+        return _TEMPLATE_VAR.sub(
+            lambda match: mapping.get(match.group(1), match.group(0)), str(value)
+        )
+
+    if isinstance(value, Sequence):
+        return "\n".join(_fill_block(item, mapping) for item in value)
+
+    raise TypeError(f"prompt 块只支持字符串或数组，实际 {type(value).__name__}")
 
 
 class RubricParseError(ValueError):
@@ -97,7 +165,7 @@ class Dimension:
 
 @dataclass(frozen=True, slots=True)
 class Rubric:
-    """一组维度 + 权重。`version` 进报告，用于解释"分数为什么变了"。"""
+    """一组维度 + 权重 + 渲染骨架。`version` 与 `digest` 一起进报告。"""
 
     # 人读名字（"answer-quality"）。进报告标题，不进解析逻辑。
     name: str
@@ -113,6 +181,21 @@ class Rubric:
     low: int = 1
     high: int = 5
 
+    # rationale 的字数上限，作为模板变量喂进 prompt。
+    rationale_max_chars: int = RATIONALE_MAX_CHARS
+
+    # 渲染骨架（双花括号占位）。空则用 `_DEFAULT_TEMPLATE`。
+    template: str = ""
+
+    # 其余模板块（preamble / footer / format_rules …）。由文件决定有哪些，
+    # 代码不认识具体名字——这正是"改文案不用改代码"的前提。
+    blocks: Mapping[str, Any] = field(default_factory=dict)
+
+    # 内容指纹与来源标识。**必须进报告**：只有版本号时，
+    # 同一版本号被复用的情况无从发现。
+    digest: str = ""
+    prompt_ref: str = ""
+
     def __post_init__(self) -> None:
         if not self.dimensions:
             raise ValueError("rubric 至少要有一个维度")
@@ -127,6 +210,53 @@ class Rubric:
         if abs(total - 1.0) > 1e-6:
             # 权重和不为 1 时 overall 会落在 1–5 之外，报告里看着像 bug。
             raise ValueError(f"权重之和必须为 1.0，实际 {total:.3f}")
+
+    @classmethod
+    def from_doc(cls, doc: PromptDoc) -> Rubric:
+        """从加载好的 `PromptDoc` 构造。
+
+        不在这里读文件、也不在这里校验指纹——那是 `PromptRegistry` 的职责。
+        两处都做会出现"绕过 registry 直接构造 Rubric"的路径，这条路一旦存在，
+        指纹校验就有了一个后门。
+        """
+
+        spec = doc.spec
+        raw_dimensions = spec.get("dimensions")
+
+        if not isinstance(raw_dimensions, list) or not raw_dimensions:
+            raise ValueError(f"{doc.ref}: front-matter 缺少 dimensions")
+
+        dimensions = tuple(
+            Dimension(
+                key=str(item["key"]),
+                label=str(item["label"]),
+                weight=float(item["weight"]),
+                question=str(item["question"]),
+                anchors={int(score): str(text) for score, text in item["anchors"].items()},
+            )
+            for item in raw_dimensions
+        )
+
+        prompt = spec.get("prompt") or {}
+
+        if not isinstance(prompt, dict):
+            raise ValueError(f"{doc.ref}: front-matter 的 prompt 必须是映射")
+
+        # `name` 允许显式声明；没写就取 id 的最后一段（judge.answer-quality → answer-quality）。
+        name = str(spec.get("name") or doc.id.rsplit(".", 1)[-1])
+
+        return cls(
+            name=name,
+            version=doc.version,
+            dimensions=dimensions,
+            low=int(spec.get("low", 1)),
+            high=int(spec.get("high", 5)),
+            rationale_max_chars=int(spec.get("rationale_max_chars", RATIONALE_MAX_CHARS)),
+            template=str(prompt.get("template") or ""),
+            blocks={key: value for key, value in prompt.items() if key != "template"},
+            digest=doc.digest,
+            prompt_ref=doc.ref,
+        )
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -145,14 +275,38 @@ class Rubric:
         刻意不写"请严格评分"这类空话：真正约束模型的是**锚定描述**，
         而锚定描述必须是可观察的行为（"漏掉一个次要子问题"），
         不是形容词（"较好""一般"）。
+
+        两遍替换：先解块内变量（`preamble` 里的 `{{low}}`），再代入骨架。
+        一遍做不到——块的内容本身含占位符，替换顺序会影响结果。
         """
 
-        lines = [
-            "你是严格的答案质量评审员。按下面的维度和分值锚给答案打分。",
-            f"分值范围 {self.low}–{self.high} 的整数，不许给小数。",
-            "",
-            "评分维度和锚定描述：",
-        ]
+        scalars: dict[str, str] = {
+            "low": str(self.low),
+            "high": str(self.high),
+            "rationale_max_chars": str(self.rationale_max_chars),
+        }
+        blocks = {**_DEFAULT_BLOCKS, **self.blocks}
+        filled = {key: _fill_block(value, scalars) for key, value in blocks.items()}
+
+        variables = {
+            **scalars,
+            **filled,
+            "dimensions": self._render_dimensions(),
+            "json_shape": self._json_shape(),
+        }
+
+        text = _fill_block(self.template or _DEFAULT_TEMPLATE, variables)
+        leftover = _TEMPLATE_VAR.findall(text)
+
+        if leftover:
+            # 少一个变量会让 prompt 里留下 `{{footer}}`，模型很可能把它照抄进输出。
+            # 静默渲染出半成品 prompt 比直接报错危险得多。
+            raise ValueError(f"prompt 模板里有未定义的变量：{sorted(set(leftover))}")
+
+        return text
+
+    def _render_dimensions(self) -> str:
+        lines: list[str] = []
 
         for index, item in enumerate(self.dimensions, start=1):
             lines.append(f"{index}. {item.label}（key={item.key}，权重 {item.weight:g}）")
@@ -163,31 +317,47 @@ class Rubric:
 
             lines.append("")
 
-        lines += [
-            "只输出一个 JSON 对象，不要任何解释性前后缀：",
-            '{"scores": {'
-            + ", ".join(
-                f'"{item.key}": {{"score": <整数>, "rationale": "<一句证据>"}}'
-                for item in self.dimensions
-            )
-            + "}}",
-            "",
-            "rationale 必须指向答案里的具体内容（引用原文片段或指出缺失），",
-            "不要写“整体不错”这类无法核对的评语。",
-            "",
-            # 下面三条是**格式硬约束**，每一条都对应一次真实事故：W48 的 24 条
-            # 标注里有 4 条（16.7%）判官输出无法解析，报错全是同一句
-            # "Expecting ',' delimiter"——rationale 里引了 "name" / "type" 这类
-            # ASCII 双引号却没转义，字符串提前闭合。写在这里的成本是 4 行 prompt，
-            # 收益是不再静默丢掉六分之一的样本。
-            "格式硬约束（违反会导致整条评审作废）：",
-            f"1. 每个 rationale 不超过 {RATIONALE_MAX_CHARS} 字；",
-            '2. rationale 里不要出现 ASCII 双引号（"）；要引述原文片段或字段名，'
-            "改用中文引号「」；",
-            "3. JSON 的引号与逗号必须是半角 ASCII，字符串内部不许换行。",
-        ]
+        return "\n".join(lines).rstrip()
 
-        return "\n".join(lines)
+    def _json_shape(self) -> str:
+        """JSON 结构由维度列表拼出，不写死在模板里。
+
+        新增维度时忘改 JSON 示例 → 模型按旧结构答 → 解析报"缺少维度"，
+        这个 bug 在每个改 rubric 的人身上都会发生一次。
+        """
+
+        body = ", ".join(
+            f'"{item.key}": {{"score": <整数>, "rationale": "<一句证据>"}}'
+            for item in self.dimensions
+        )
+        return '{"scores": {' + body + "}}"
+
+
+def load_rubric(
+    prompt_id: str = RUBRIC_PROMPT_ID, *, registry: PromptRegistry | None = None
+) -> Rubric:
+    """从 `prompts/` 加载评分尺。
+
+    `PROMPT_PINS` 里有这个 id 时按 pin 取版本——这是 L1 回滚点，必须生效，
+    否则"回滚了但实际还在跑新版"这类事故无从发现。pin 指错直接抛错，不回落。
+    """
+
+    from agent_framework.prompts import env_pins
+
+    registry = registry or PromptRegistry()
+    pinned = env_pins().get(prompt_id)
+    # pin 的值可能是 `w4-v1` 或 `w4-v1#3f5e279f`，带指纹时只有 `resolve()`
+    # 会做前缀校验——用 `get()` 会把 `#digest` 当成版本号的一部分。
+    doc = registry.resolve(f"{prompt_id}@{pinned}") if pinned else registry.get(prompt_id)
+
+    return Rubric.from_doc(doc)
+
+
+# 模块级默认值。**没有内置副本**：保留一份代码里的维度表，就会出现
+# "文件说 0.4、代码说 0.5，跑起来用哪个"的双真相，而双真相等于没有真相。
+# 找不到 prompts/ 时这里直接抛错——那是部署错误，不该降级成一个静默的旧口径。
+DEFAULT_RUBRIC = load_rubric()
+RUBRIC_VERSION = DEFAULT_RUBRIC.version
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,9 +480,7 @@ def parse_judge_payload(text: str, rubric: Rubric, *, alias: str = "") -> JudgeR
     unknown = sorted(set(raw_scores) - set(rubric.keys))
 
     if unknown:
-        raise RubricParseError(
-            f"出现 rubric 未定义的维度 {unknown}；rubric 版本 {rubric.version}"
-        )
+        raise RubricParseError(f"出现 rubric 未定义的维度 {unknown}；rubric 版本 {rubric.version}")
 
     missing = [key for key in rubric.keys if key not in raw_scores]
 
@@ -350,9 +518,7 @@ def parse_judge_payload(text: str, rubric: Rubric, *, alias: str = "") -> JudgeR
 
         scores.append(JudgeScore(key=key, score=int(numeric), rationale=rationale))
 
-    return JudgeResult(
-        scores=tuple(scores), judge_alias=alias, rubric_version=rubric.version
-    )
+    return JudgeResult(scores=tuple(scores), judge_alias=alias, rubric_version=rubric.version)
 
 
 def _extract_json(text: str) -> Any:
@@ -395,65 +561,6 @@ def _json_error_hint(exc: ValueError, text: str) -> str:
         left = max(0, pos - 40)
         right = min(len(text), pos + 40)
 
-        return (
-            f"输出不是合法 JSON：{exc}；"
-            f"出错位置 char {pos}（±40 窗口）：{text[left:right]!r}"
-        )
+        return f"输出不是合法 JSON：{exc}；出错位置 char {pos}（±40 窗口）：{text[left:right]!r}"
 
     return f"输出不是合法 JSON：{exc}；原文 {text[:120]!r}"
-
-
-# --------------------------------------------------------------------------- #
-# 默认 rubric：四个维度覆盖"说对了 / 有出处 / 说全了 / 说清了"
-# --------------------------------------------------------------------------- #
-
-DEFAULT_RUBRIC = Rubric(
-    name="answer-quality",
-    version=RUBRIC_VERSION,
-    dimensions=(
-        Dimension(
-            key="fact",
-            label="事实准确",
-            weight=0.40,
-            question="答案里的事实性陈述是否成立，有没有可以指出的错误",
-            anchors={
-                1: "存在明确的事实错误，会把读者引向错误做法",
-                3: "主体正确，但有一处细节不严谨（如把上限说成常见值）",
-                5: "全部事实性陈述都成立，且没有含糊其辞的兜底说法",
-            },
-        ),
-        Dimension(
-            key="grounding",
-            label="引用支撑",
-            weight=0.25,
-            question="答案中的关键结论能否被给定引用支撑；没有引用时是否明确标注为推断",
-            anchors={
-                1: "引用了不存在的来源，或把推断说成既定事实",
-                3: "结论与引用方向一致，但有一处结论在引用里找不到对应",
-                5: "每条关键结论都能在引用中找到对应，超出引用的部分明说是推断",
-            },
-        ),
-        Dimension(
-            key="coverage",
-            label="覆盖度",
-            weight=0.20,
-            question="是否回答了问题的主问题和它的次要子问题",
-            anchors={
-                1: "答非所问，或只重复了问题",
-                3: "覆盖主问题，但缺 1 个次要子问题",
-                5: "主问题与全部次要子问题都有明确回答，没有遗漏",
-            },
-        ),
-        Dimension(
-            key="concision",
-            label="简洁",
-            weight=0.15,
-            question="是否在回答问题的前提下尽量短，有没有与问题无关的铺陈",
-            anchors={
-                1: "大段与问题无关的内容，读者要自己找答案",
-                3: "有 1–2 句可删的铺垫或重复",
-                5: "每句话都在推进答案，删任何一句都会丢信息",
-            },
-        ),
-    ),
-)

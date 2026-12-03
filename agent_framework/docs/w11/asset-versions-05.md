@@ -15,7 +15,7 @@
 |---|---|---|---|---|
 | 代码 | `GIT_SHA` 环境变量 | `dev`（本地未构建镜像） | 回退镜像 tag（RUNBOOK §10） | ❌ 未实跑 |
 | 模型 | `models.yaml` 的 alias → 厂商模型名 | 5 个 alias。注意：`qwen3.8-flash → qwen3.8-flash` 目前 **alias == wire 名**（厂商无日期快照，见 ADR-009 附注二），其余同理 | 改 alias 指向后重启 | ✅ |
-| Prompt | 构造 prompt 的模块源码指纹 | `client 9bea11a2` / `answer 32b3017f` / `seo 61ac3bee` / `style f2d2e781` | 回退该模块所在镜像 tag | ⚠️ 见缺口 1 |
+| Prompt | 文件 `sha256`（外置资产）+ 源码指纹（未外置） | `judge.answer-quality w4-v1#<8位>`；`module:seo 9d9b9a85` | 切 `PROMPT_PINS`（秒级，不改代码） | ✅ W12 补 |
 | 工具 / Skill | `SkillSpec.version` + 内容指纹 | **缺失**（`missing_kinds=('skill',)`） | 切回上一版 spec 文件 | ❌ W8 的 Skill 未接入快照 |
 | RAG 策略 | 检索参数组哈希 | `f9a0f862` | 切回上一组参数并重启 | ✅ |
 | 记忆策略 | `MEMORY` 取值 | `off` | 切 env | ✅ |
@@ -221,10 +221,14 @@ bash ops/deploy_check.sh                        # 健康检查 + 一次真实请
 
 ## 6. 缺口（宁可少写一条"达标"，不写一条假的）
 
-1. **Prompt 版本是"模块源码指纹"，不是"模板指纹"。** prompt 拼在代码里，
-   没有模板文件可哈希。改了 prompt 指纹一定变，所以它能当版本用；但它**不能**
-   回答"这次只改了 prompt 还是也改了逻辑"。根治办法是把模板外置成文件，
-   接口（`AssetVersion`）不用动。
+1. ~~**Prompt 版本是"模块源码指纹"，不是"模板指纹"**~~
+   **W12 已解决**：评分尺外置为 `prompts/judge/answer-quality@w4-v1.md`，
+   `PromptRegistry` 按 front-matter 的 `sha256` 做内容寻址，`PROMPT_PINS` 支持
+   秒级回滚且不改代码。快照里现在分两类记：`judge.answer-quality`（纯 prompt
+   指纹，能回答"这次只改了 prompt 吗"）与 `module:growth_agent.pipeline.seo`
+   （仍是源码指纹，如实标前缀）。
+   残留：`growth_agent` 的 answer/seo/style 三段模板还在代码里，未外置。
+   所以缺口从"全部是混合指纹"缩到"这三处是混合指纹"，而不是消失。
 2. **镜像 tag 回退未实跑**（§4）。缺的是构建产物，不是步骤。
 3. **Skill 未接入快照**：`missing_kinds=('skill',)`。W8 的 Skill 在
    `tools_skills_dir` 里按需加载，`capture()` 目前只在显式传 `skills=` 时才有

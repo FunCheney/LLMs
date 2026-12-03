@@ -68,14 +68,76 @@ Agent 不只看结果，还要看「思考—行动—观察」链路：工具�
 
 ## 三、本项目的实现：数据结构与不变量
 
+**评分尺的内容不在代码里。** 维度、权重、锚、prompt 文案全部在
+`prompts/judge/answer-quality@w4-v1.md` 的 front-matter 里，由
+`agent_framework.prompts.PromptRegistry` 加载并校验 `sha256`。
+`rubric.py` 只剩装配与解析两件事。
+
+为什么非要外置：版本号写在代码常量里时，**改内容不会改版本号**。
+`RUBRIC_VERSION = "w4-v1"` 这种写法下，两周里 `w4-v1` 可以对应六种内容，
+报告上的分数变化就无法归因——而所有测试都还是绿的。
+
+| 代码对象 | 职责 | 不负责 |
+|---|---|---|
+| `PromptRegistry` | 扫描目录、核验指纹、解析 pin、场景隔离 | 不认识「维度」这个概念 |
+| `Rubric.from_doc()` | 把 front-matter 变成 `Dimension` 元组 | 不读文件、不校验指纹（否则就有绕过 registry 的后门） |
+| `Rubric.render()` | 两遍模板替换，装配 system prompt | 不含任何评分口径文案 |
+| `parse_judge_payload()` | 把模型输出解析成 `JudgeResult` | 不猜分数、不做「按已有维度重归一」 |
+
 四个类，职责单一（`evals/judge/rubric.py`）：
 
 | 类 | 字段 | 职责 |
 |---|---|---|
-| `Rubric` | `name` / `version` / `dimensions` / `low=1` / `high=5` | 一组维度 + 权重，能渲染成 prompt |
+| `Rubric` | `name` / `version` / `dimensions` / `low=1` / `high=5` / `template` / `blocks` / `digest` / `prompt_ref` | 一组维度 + 权重 + 渲染骨架 |
 | `Dimension` | `key` / `label` / `weight` / `question` / `anchors` | 一个评分维度及其 1/3/5 锚 |
 | `JudgeScore` | `key` / `score` / `rationale` | 单维度得分 + 打分依据 |
 | `JudgeResult` | `scores` / `judge_alias` / `rubric_version` / `parse_error` / `latency_ms` / token / `cost` | 一次评审的完整结果 |
+
+> `digest` 是 12 位内容指纹。报告里同时写版本号与指纹：**只有版本号时，
+> 同一版本号被复用的情况无从发现。**
+
+### 3.0 文件长什么样
+
+```yaml
+---
+id: judge.answer-quality
+version: w4-v1
+scenes: [judge]           # 闭合枚举，不能自由发挥
+supersedes: ""            # 首版为空串，但键必须在
+owner: evals
+changelog: |
+  初版。四维，权重 0.40/0.25/0.20/0.15；W48 复盘后补三条格式硬约束。
+low: 1
+high: 5
+rationale_max_chars: 60
+prompt:
+  template: |             # 双花括号占位，不与 JSON 的单花括号冲突
+    {{preamble}}
+
+    评分维度和锚定描述：
+    {{dimensions}}
+    ...
+  preamble: [...]
+  footer: [...]
+  format_rules: [...]
+dimensions:
+  - key: fact
+    label: 事实准确
+    weight: 0.4
+    question: 答案里的事实性陈述是否成立
+    anchors: {1: ..., 3: ..., 5: ...}
+sha256: "3f5e279f8445"
+---
+```
+
+三个刻意的选择：
+
+- **指纹覆盖「除 `sha256` 外的全部字段 + 正文」**。排除 `sha256` 是为了避免
+  自指（写进去就变）；包含正文，是因为设计说明也是资产——它解释了分数为什么该这么给。
+- **模板用 `{{}}` 双花括号**。prompt 里必然出现 `{"scores": {...}}`，
+  单括号占位会被自己替换掉。
+- **`json_shape` 由维度列表拼出，不写在模板里**。新增维度忘改 JSON 示例 →
+  模型按旧结构答 → 解析报「缺少维度」，这个 bug 每个改 rubric 的人都会踩一次。
 
 ### 3.1 构造期就拦住四种错法
 
@@ -117,7 +179,7 @@ Agent 不只看结果，还要看「思考—行动—观察」链路：工具�
 
 注意三条锚的共同点：**都能指向答案里的具体位置**。「有明确的事实错误」可以指出是哪句；「全部陈述成立」可以逐句核对。相比之下，「较好」「一般」「优秀」无法核对，模型对形容词的回答就是给 4 分。
 
-> 权重分配（0.40 / 0.25 / 0.20 / 0.15）是设计选择，代码只强制「和为 1」，不强制这个比例。它反映的优先级是：**事实错误最贵**（会把读者引向错误做法），**简洁最便宜**（是风格项，答对了啰嗦两句不该判不及格）。要改权重，改这一个常量即可，历史数据的 `rubric.version` 会告诉你两次分数为什么不可比。
+> 权重分配（0.40 / 0.25 / 0.20 / 0.15）是设计选择，代码只强制「和为 1」，不强制这个比例。它反映的优先级是：**事实错误最贵**（会把读者引向错误做法），**简洁最便宜**（是风格项，答对了啰嗦两句不该判不及格）。要改权重，改 `prompts/` 下那个文件并**升版本号**，历史数据的 `rubric_version` 会告诉你两次分数为什么不可比。改完不升版本，`make prompts` 会报 `DuplicateVersion`。
 
 ### 3.4 渲染出来的 prompt 长什么样
 
@@ -365,6 +427,9 @@ flowchart TD
 ## 八、动手验证
 
 ```bash
+# 0. prompt 资产体检（指纹 / 版本唯一 / 场景枚举）。改过 prompt 先跑这条
+make prompts
+
 # 1. 离线档跑一遍（含规则基线 judge）
 make run-eval-judge
 
@@ -398,6 +463,10 @@ uv run python evals/scripts/w4/judge_agreement.py --live
 | `test_gate_*`（4 条） | 三道闸门：kappa、可用样本数、解析失败率 |
 | `test_heuristic_judge_never_claims_to_be_a_llm` | 规则基线不冒充 |
 | `test_build_judge_live_requires_gateway` | 在线档缺 gateway 报错 |
+| `test_default_rubric_comes_from_a_versioned_file` | 版本号与指纹来自文件，不是代码常量 |
+| `test_rendered_prompt_has_no_unfilled_placeholders` | 模板变量全部替换，不漏 `{{x}}` |
+| `test_render_reports_undefined_variables_instead_of_half_rendering` | 变量名写错直接报错，不半渲染 |
+| `test_load_rubric_honours_prompt_pins` / `..._correct_pin_matches_default` | `PROMPT_PINS` 生效；指错必炸 |
 
 ---
 
@@ -410,6 +479,8 @@ uv run python evals/scripts/w4/judge_agreement.py --live
 3. **`JudgeResult.as_dict()` 的 `overall` 恒为 `None`**（源码注释写着「由调用方带 rubric 填充」），当前没有调用方填它。落盘用的是聚合后的 `metrics.judge_score`，单条 `overall` 只存在于内存中的 `mean_overall()` 计算里。
 4. **Rubric 只评最终答案，不评轨迹**。过程指标（工具选型、参数合法性、死循环、状态变更）走 W3 的确定性断言，语义层的轨迹评分要等 W8/W9 的 `FailureCategory` 与 `Signals` 扩展。
 5. **维度权重没有数据支撑**。0.40 / 0.25 / 0.20 / 0.15 是设计判断，不是拟合结果。等在线档有足够样本后，可以用「哪个维度的分数与实际返工率最相关」来倒推权重——现在没有这个数据。
+6. **prompt 资产的 release 台账与 promote 流程还没做**。现在能做到「内容变版本必变」「pin 可秒级回滚」「场景隔离」，但没有 `prompts/releases/*.yaml` 那层清单，也没有「必须带 baseline 对照和 evidence 四键才能 promote」的闸门。当前只有一份 prompt，等出现第二份、或同一 id 出现第二个版本时，这一层才是必需的。
+7. **`growth_agent` 的三段模板仍拼在代码里**。`prompt_versions()` 里它们以 `module:` 前缀出现，指纹覆盖 prompt + 周围逻辑，回答不了「这次只改了 prompt 吗」。外置它们是同一套流程，缺的是场景与 golden tag 的映射。
 
 ---
 
