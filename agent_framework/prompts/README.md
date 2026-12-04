@@ -4,6 +4,17 @@
 front-matter 里**（两边不一致时以 front-matter 为准，但文件名不一致会让
 `ls` 的结果骗人，所以约定两边同名）。
 
+```
+prompts/
+├── README.md                  # 本文件（说明，不是资产）
+├── LINEAGE.md                 # 血缘台账（生成物，不是资产）
+├── releases/                  # 发布台账：<week>-<id>.yaml
+└── judge/answer-quality@w4-v1.md
+```
+
+`README.md` 与 `LINEAGE.md` 在扫描时被跳过（`registry.is_asset()`）——
+它们长得像 prompt，但一个字节都不该进指纹。
+
 ## 为什么是文件而不是代码常量
 
 `RUBRIC_VERSION = "w4-v1"` 这种写法有一个致命缺陷：**改内容不会改版本号**。
@@ -48,3 +59,48 @@ PROMPT_PINS=judge.answer-quality@w4-v0
 
 pin 指错（版本不存在、指纹前缀对不上）时**直接报错，不回落到最新版**：
 回滚工具静默失效，比没有回滚工具更危险。
+
+退回到哪一版由 `LINEAGE.md` 的「回滚目标」列给出，取值来自
+`releases/<week>-<id>.yaml` 的 `from` 字段——不是 `supersedes`。
+`supersedes` 描述"我替代了谁"，`from` 描述"这次上线对照的是谁"，
+中间跳版时两者不同，**能退回去的是 `from`**。
+
+## 发布
+
+```bash
+# 1. 结构闸门（不落盘）：supersedes / scenes / golden 支撑
+make prompt-promote ID=judge.answer-quality VERSION=w4-v2 BASELINE=w4-v1
+
+# 2. 在线 A/B（需要 key）：真 judge 跑两臂
+make prompt-promote ID=judge.answer-quality VERSION=w4-v2 BASELINE=w4-v1 LIVE=1
+
+# 3. 通过后写台账
+make prompt-promote ... WRITE=1
+
+# 4. 重生成血缘（改了 prompt 就必须做，否则 `make prompts` 会红）
+make prompt-lineage
+```
+
+三种结论的处理方向完全不同：
+
+| verdict | 含义 | 处置 |
+|---|---|---|
+| `pass` | 结构与对照都过 | 发布 |
+| `fail` | 方案不行（指标退化 / 样本量不一致 / 结构不过） | 改 prompt |
+| `inconclusive` | **仪器不行**（规则基线 / 没跑对照） | 换 `--live`，或 `--allow-inconclusive` 显式担责 |
+| `initial` | 首版，无 baseline | 发布，结论只覆盖结构一致性 |
+
+**不加 `--live` 一定是 `inconclusive`**：离线 judge 是 `heuristic-keyword`，
+按关键词与长度打分，不读 rubric。两臂数字必然相同——那不是"改动无害"，
+是"这台仪器量不到"。默认拒绝发布。
+
+## 哪个版本正在跑
+
+每条 `RequestLog` 都带 `prompt_versions`（`id → id@version#digest`），
+在 `create_app` 里由 `bind_observability()` 注册。反查路径：
+
+```
+一条 trace → RequestLog.prompt_versions → 版本号 → LINEAGE.md → 当时的评测报告
+```
+
+四跳到底，不需要问人。

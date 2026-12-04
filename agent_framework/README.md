@@ -231,12 +231,12 @@ make up        # compose：agent-server / growth-agent / redis / pgvector（temp
 | 怎么跑起来、起不来先看哪 | `ops/RUNBOOK.md` |
 | 框架能被 import 什么、注入点在哪 | `docs/w12/framework-api-02.md` |
 | 一次请求具体怎么走（11 问逐题解答） | `docs/server-question-answers.md` |
-| 为什么这么选、放弃了什么 | `docs/w12/decision-matrix-05.md`、`docs/adr/`（ADR-001…005） |
+| 为什么这么选、放弃了什么 | `docs/w12/decision-matrix-06.md`、`docs/adr/`（ADR-001…005） |
 | 每周做了什么、踩了什么坑 | `docs/log.md`、`docs/w1/` … `docs/w12/` |
 | 按周复习脚本与测试（W1–W12 逐周清单） | `docs/review-by-week.md`（含已实跑的复习命令） |
-| 怎么对着 JD 讲这个项目 | `docs/interview-feynman.md`（费曼五层）、`docs/w12/interview-prep-04.md` |
+| 怎么对着 JD 讲这个项目 | `docs/interview-feynman.md`（费曼五层）、`docs/w12/interview-prep-05.md` |
 | 数字怎么复现 | `evals/history/*.json` + `evals/scripts/` |
-| 这东西在技术地图上的位置 | `docs/w12/frontier-notes-03.md` |
+| 这东西在技术地图上的位置 | `docs/w12/frontier-notes-04.md` |
 
 ## 目录
 

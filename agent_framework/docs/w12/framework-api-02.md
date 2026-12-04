@@ -219,6 +219,6 @@ uv run python evals/scripts/api_audit.py --json
 
 ---
 
-> **阅读顺序 2/6** · 框架公共面速查（13 符号 + DI + 依赖方向）
+> **阅读顺序 2/7** · 框架公共面速查（13 符号 + DI + 依赖方向）
 > **为什么排在这里**：D1 的具体产出，被 README 与 server-question-answers 引用；先拿公共面速查再读认知类笔记。
-> **阅读链**：上一篇 `w12-tasks-01.md` → 下一篇 `frontier-notes-03.md`
+> **阅读链**：上一篇 `w12-tasks-01.md` → 下一篇 `prompt-release-03.md`

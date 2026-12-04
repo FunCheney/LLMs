@@ -69,6 +69,8 @@ agent_framework/                         # 仓库根 = uv workspace
 │           └── memory.py / memory_target.py  # 记忆门面 + PG adapter
 ├── evals/                               # golden / history / judge / scripts/w1…w12 + metrics
 ├── prompts/                             # prompt 资产：{id}@{version}.md，版本与 sha256 在 front-matter
+│   ├── releases/                        # 发布台账：每周每 id 一份 yaml（from/to/verdict/evidence 四外键）
+│   └── LINEAGE.md                       # 血缘台账（生成物）：生效版本 / 上次评测 / 回滚目标
 ├── ops/                                 # Dockerfile / compose / Caddyfile / pgvector / SLO / RUNBOOK
 └── docs/                                # architecture.md / adr/ / notes/ / w1/…w12/ / weekly-guide.md
 ```

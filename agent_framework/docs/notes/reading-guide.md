@@ -1,6 +1,6 @@
 # 文档阅读总览（W3–W12）
 
-> 面向：打开 `docs/w3/` 到 `docs/w12/` 有 75 份文档、不知道从哪读起的人。
+> 面向：打开 `docs/w3/` 到 `docs/w12/` 有 76 份文档、不知道从哪读起的人。
 > 每份文档末尾都有「阅读顺序 N/M」编号块与上下篇链接，本文是它们的全局索引与阅读路线。
 > 编号规则：**W3–W12 统一为「每个 `wN` 目录独立从 01 编号」**；有子目录的（w4/cases、w7/design、w11/incidents）子目录编号续接父目录之后。
 > 设计动机（为什么这样设计）集中在 `../w3/eval-design-rationale-05.md`；本文只负责"按什么顺序读、读的时候注意什么"。
@@ -242,16 +242,17 @@ uv run python evals/scripts/w4/attribute_failure.py
 | 11 | `docs/w11/incidents/incident-4-11.md` | 事故 4：parse_api_keys 静默跳过 |
 | 12 | `docs/w11/incidents/incident-5-12.md` | 事故 5：演练假绿 |
 
-### W12 · 框架提取与面试（6 份）
+### W12 · 框架提取与面试（7 份）
 
 | 序 | 文件 | 角色 |
 |---|---|---|
 | 01 | `docs/w12/w12-tasks-01.md` | 总纲 |
 | 02 | `docs/w12/framework-api-02.md` | 速查：公共面 13 符号 |
-| 03 | `docs/w12/frontier-notes-03.md` | 笔记：前沿与归属 |
-| 04 | `docs/w12/interview-prep-04.md` | 面试：JD 逐条提纲 |
-| 05 | `docs/w12/decision-matrix-05.md` | 全局索引：12 周取舍总表 |
-| 06 | `docs/w12/evidence-index-06.md` | 全局索引：证据包（含过时链接，以 05 为准） |
+| 03 | `docs/w12/prompt-release-03.md` | 治理：prompt 发布闸门与血缘台账 |
+| 04 | `docs/w12/frontier-notes-04.md` | 笔记：前沿与归属 |
+| 05 | `docs/w12/interview-prep-05.md` | 面试：JD 逐条提纲 |
+| 06 | `docs/w12/decision-matrix-06.md` | 全局索引：12 周取舍总表 |
+| 07 | `docs/w12/evidence-index-07.md` | 全局索引：证据包（含过时链接，以 06 为准） |
 
 ## 三、统一的阅读逻辑
 

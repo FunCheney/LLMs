@@ -229,6 +229,11 @@ bash ops/deploy_check.sh                        # 健康检查 + 一次真实请
    （仍是源码指纹，如实标前缀）。
    残留：`growth_agent` 的 answer/seo/style 三段模板还在代码里，未外置。
    所以缺口从"全部是混合指纹"缩到"这三处是混合指纹"，而不是消失。
+   **W12 D3/D4 再补**：发布台账 `prompts/releases/*.yaml`（from/to/verdict + 四个外键）
+   与血缘台账 `prompts/LINEAGE.md` 已落地；`RequestLog.prompt_versions` 让任一条 trace
+   四跳内反查到版本与当时的评测（日志 → 版本 → LINEAGE → eval 报告）。
+   仍未做：release 清单没被运行时读取（L2 目前等于"手写几个 pin"）；A/B 需 `--live`，
+   所以 CI 里只跑结构闸门——"每周自动验证 prompt 没退化"目前还是人触发的。
 2. **镜像 tag 回退未实跑**（§4）。缺的是构建产物，不是步骤。
 3. **Skill 未接入快照**：`missing_kinds=('skill',)`。W8 的 Skill 在
    `tools_skills_dir` 里按需加载，`capture()` 目前只在显式传 `skills=` 时才有

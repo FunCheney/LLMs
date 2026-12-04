@@ -9,7 +9,7 @@ SHELL := /bin/bash
 # 报告期号。默认按 ISO 周，需要写"下周"的报告时 `make run-eval WEEK=2026-W47`。
 WEEK ?= $(shell date +%G-W%V)
 
-.PHONY: help sync test lint type prompts check check-all golden run-eval run-eval-judge gate baseline-snapshot judge-agreement smoke eval baseline up down ps logs load e2e clean
+.PHONY: help sync test lint type prompts prompt-lineage prompt-promote check check-all golden run-eval run-eval-judge gate baseline-snapshot judge-agreement smoke eval baseline up down ps logs load e2e clean
 
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -26,8 +26,26 @@ lint: ## ruff
 type: ## mypy
 	uv run mypy
 
-prompts: ## prompt 资产体检（内容指纹 / 版本唯一 / 场景枚举）
+prompts: ## prompt 资产体检（指纹 / 版本唯一 / 场景枚举 / 台账是否过期）
 	uv run python -m agent_framework.prompts --verify
+	uv run python evals/scripts/w12/prompt_lineage.py --check
+
+prompt-lineage: ## 重新生成 prompts/LINEAGE.md（改了 prompt 之后跑）
+	uv run python evals/scripts/w12/prompt_lineage.py
+
+# 默认不落盘（只体检 + 打印台账），`--write` 才写：
+# 发布是有副作用的动作，不该由"忘了加 --dry-run"决定。
+# LIVE=1 才会跑真 judge 的 A/B；不加时结论是 inconclusive 并拒绝发布，
+# 因为离线 judge 是规则基线，量不到 rubric 差异。
+prompt-promote: ## prompt 发布闸门（ID=... VERSION=... [BASELINE=...] [LIVE=1] [WRITE=1]）
+	@test -n "$(ID)" || (echo "用法：make prompt-promote ID=judge.answer-quality VERSION=w4-v2 [BASELINE=w4-v1] [LIVE=1] [WRITE=1]"; exit 2)
+	@test -n "$(VERSION)" || (echo "缺 VERSION：发布闸门必须说明发的是哪一版"; exit 2)
+	uv run python evals/scripts/w12/prompt_promote.py \
+		--id $(ID) --version $(VERSION) \
+		$(if $(BASELINE),--baseline $(BASELINE),) \
+		$(if $(LIVE),--live,) \
+		$(if $(WRITE),--write,) \
+		$(if $(ALLOW_INCONCLUSIVE),--allow-inconclusive,)
 
 check: lint type prompts test ## 本地门禁：静态检查 + prompt 资产 + 全量用例
 

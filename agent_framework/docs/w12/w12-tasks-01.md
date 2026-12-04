@@ -140,12 +140,12 @@ def create_project(name: str, target: Path) -> None:
 
 ### 你要做的事
 - [ ] `docs/architecture-diagram.md`（或图片）：五层架构 + 依赖方向（ADR-004）
-- [ ] **`docs/w12/decision-matrix-05.md`**：一张表汇总全部关键取舍（候选/约束/证据/结论/ADR）
+- [ ] **`docs/w12/decision-matrix-06.md`**：一张表汇总全部关键取舍（候选/约束/证据/结论/ADR）
 - [ ] 把 ADR-001~012 拆成 `docs/adr/ADR-0NN.md` 独立文件（≥5 篇，DoD 要求）
 - [ ] README 重写：一句话目标 + 12 周指标 + 截图 + 快速开始 + 证据包索引
 - [ ] **12 周指标趋势图**：成功率 / p95 / 单任务成本 / judge 分（从 `evals/history` 生成）
 - [ ] 5 分钟 demo 视频：主题 → 调研 → SEO → 3 平台文案 + trace 回放
-- [ ] `docs/w12/evidence-index-06.md`：证据包 8 件的索引链接
+- [ ] `docs/w12/evidence-index-07.md`：证据包 8 件的索引链接
 
 ### 引导框架
 
@@ -188,7 +188,7 @@ ADR 是一篇篇的，读起来要花时间；评审和面试需要的是**一�
 2. ADR 拆分保持编号连续（001~012 + 各周新增），每篇有"决策/理由/代价/状态"
 3. README 的指标**用真实数字**（引用 history），不写"显著提升"这种没有证据的形容词
 4. demo 视频重点演示"全程有 trace"和"多智能体调研"两大稀缺能力，不是功能流水账
-5. `evidence-index-06.md` 让评审/面试官能一键定位每件证据
+5. `evidence-index-07.md` 让评审/面试官能一键定位每件证据
 6. **Decision Matrix 先写"证据"列再写"结论"列**——顺序反了会变成"先有结论再找理由"
 
 **自检**
@@ -214,7 +214,7 @@ ADR 是一篇篇的，读起来要花时间；评审和面试需要的是**一�
 > 能不能 30 秒答上来，取决于有没有提前把**自己的模块挂到公共坐标系**上。
 
 ### 你要做的事
-- [ ] `docs/w12/frontier-notes-03.md`：**4 个固定小节**（见下，不要增减）
+- [ ] `docs/w12/frontier-notes-04.md`：**4 个固定小节**（见下，不要增减）
 - [ ] **五层归属表**：我们的模块 → PE/CE/HE/LE/GE 五层，一格一格填
 - [ ] 各前沿方向（MCP / A2A / AG-UI / 多智能体 / Computer Use）的落地评估
 - [ ] 与 ROADEMAP §7 的 P3 决策呼应（哪些解锁了/没解锁，为什么）
@@ -268,7 +268,7 @@ ADR 是一篇篇的，读起来要花时间；评审和面试需要的是**一�
 - [ ] 能口头回答"为什么没做 X"和"你在哪一层做了什么"
 
 ### 🔍 交给我的锚点
-frontier-notes-03.md（四节 + 归属表）。我会看：有没有明确判断（不是资料堆砌）、五层归属是否有证据、
+frontier-notes-04.md（四节 + 归属表）。我会看：有没有明确判断（不是资料堆砌）、五层归属是否有证据、
 第 1 节是否落到我们自己的成本曲线、能否支撑面试追问。
 
 ---
@@ -278,7 +278,7 @@ frontier-notes-03.md（四节 + 归属表）。我会看：有没有明确判断
 **目标**：对着两份 JD 的**十条职责**，每条准备 10 分钟讲述（架构 + 量化结果 + 取舍），完成收官验收。
 
 ### 你要做的事
-- [ ] `docs/w12/interview-prep-04.md`：十条职责逐条的讲述提纲
+- [ ] `docs/w12/interview-prep-05.md`：十条职责逐条的讲述提纲
 - [ ] 每条挂对应的证据包链接 + 一个量化数字 + 一个"最难的问题/取舍"
 - [ ] 自测：随机抽一条，10 分钟讲清（录音/对着人讲一遍）
 - [ ] 最终 DoD 九条自评复核（对照 W11 表，补最后的缺口或标注）
@@ -341,7 +341,7 @@ frontier-notes-03.md（四节 + 归属表）。我会看：有没有明确判断
 |---|---|
 | 框架 API/脚手架 | `src/agent_framework/{__init__.py,cli.py}`、`docs/w12/{framework-api,scaffold-guide}.md` |
 | 文档/证据 | `docs/architecture-diagram.md`、`docs/adr/ADR-0NN.md`、README、`docs/w12/{evidence-index,trends.png}` |
-| 决策总表 | `docs/w12/decision-matrix-05.md` |
+| 决策总表 | `docs/w12/decision-matrix-06.md` |
 | 趋势脚本 | `evals/scripts/plot_trends.py` |
 | 前沿/面试 | `docs/w12/{frontier-notes,interview-prep}.md`（frontier 含固定四节 + 五层归属表） |
 | DoD 复核 | `docs/w11/dod-self-assessment-06.md`（最终版） |
@@ -358,6 +358,6 @@ frontier-notes-03.md（四节 + 归属表）。我会看：有没有明确判断
 
 ---
 
-> **阅读顺序 1/6** · W12 执行清单（框架提取/文档/面试总纲）
+> **阅读顺序 1/7** · W12 执行清单（框架提取/文档/面试总纲）
 > **为什么排在这里**：先建立收官周五条主线与交付清单；其余五份文档都是各 Day 的具体产出。
 > **阅读链**：起点 → 下一篇 `framework-api-02.md`
