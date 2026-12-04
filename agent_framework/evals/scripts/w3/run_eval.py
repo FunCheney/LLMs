@@ -67,6 +67,7 @@ from agent_framework.llm.types import (  # noqa: E402
     ToolSpec,
 )
 from agent_framework.observability import get_request_logger  # noqa: E402
+from agent_framework.prompts import PromptError, PromptRegistry  # noqa: E402
 
 from evals.judge.llm_judge import (  # noqa: E402
     Judge,
@@ -317,9 +318,7 @@ def check(observation: Observation, expect: dict[str, Any]) -> list[str]:
     expected_reason = expect.get("finish_reason")
 
     if expected_reason and observation.finish_reason != expected_reason:
-        failures.append(
-            f"finish_reason 期望 {expected_reason}，实际 {observation.finish_reason}"
-        )
+        failures.append(f"finish_reason 期望 {expected_reason}，实际 {observation.finish_reason}")
 
     expected_tool = expect.get("tool_name")
 
@@ -496,12 +495,10 @@ async def _ragas(case: GoldenCase, answer: str) -> RagasScores | None:
 
     contexts = _contexts(case)
 
-    if not contexts: # 如果没有检索到任何 references，直接返回 NONE
+    if not contexts:  # 如果没有检索到任何 references，直接返回 NONE
         return None
 
-    scores = await score_case(
-        question=_question(case), answer=answer, references=contexts
-    )
+    scores = await score_case(question=_question(case), answer=answer, references=contexts)
 
     return scores if scores is not None and scores.has_any else None
 
@@ -569,9 +566,7 @@ async def _invoke(
     observation.usage_estimated = response.usage.estimated
     observation.tool_names = [item.name for item in response.tool_calls]
     observation.tool_calls = len(response.tool_calls)
-    observation.tool_errors = sum(
-        1 for item in response.tool_calls if item.arguments_error
-    )
+    observation.tool_errors = sum(1 for item in response.tool_calls if item.arguments_error)
 
     return observation
 
@@ -786,6 +781,7 @@ def render_markdown(
     mode: str,
     week: str,
     golden_digest: str,
+    prompts: dict[str, Any] | None = None,
 ) -> str:
     """四块固定结构（D5）：分层指标 / 难度分布 / 趋势 / 失败分类。"""
 
@@ -796,8 +792,20 @@ def render_markdown(
         f"- 生成时间：{datetime.now(UTC).astimezone().isoformat(timespec='seconds')}",
         f"- 总数 {metrics.total}：passed {metrics.passed} / failed {metrics.failed}"
         f" / interrupted {metrics.interrupted} / skipped {metrics.skipped}",
-        "",
     ]
+
+    if prompts:
+        refs = "、".join(f"`{ref}`" for ref in sorted(prompts["active"].values()))
+        lines.append(f"- prompt 资产（合计 `{prompts['digest']}`）：{refs}")
+
+        if prompts.get("pinned"):
+            # 回滚中的一期数字偏低是"按了回滚键"，不是"prompt 变差了"。
+            # 不写这行，下一期对比就会得出相反结论。
+            lines.append(f"- ⚠️ 本期内有 prompt 处于 pin 回滚状态：{prompts['pinned']}")
+    else:
+        lines.append("- prompt 资产：未登记（本部署未安装 `prompts/`）")
+
+    lines.append("")
 
     if mode == "offline":
         lines += [
@@ -822,12 +830,10 @@ def render_markdown(
         f" {_fmt_ms(metrics.first_token_p95_ms)} | {metrics.first_token_samples} |",
         f"| 成本 | cost_per_task | {_fmt_cost(metrics.cost_per_task, metrics.currency)} |"
         f" {metrics.passed + metrics.failed} |",
-        f"| 成本 | usage_estimated_ratio | {metrics.usage_estimated_ratio:.2%} |"
-        f" {metrics.total} |",
+        f"| 成本 | usage_estimated_ratio | {metrics.usage_estimated_ratio:.2%} | {metrics.total} |",
         "| 质量 | judge_score（1–5） | "
         f"{_fmt_score(metrics.judge_score)} | {metrics.judge_samples} |",
-        "| 质量 | faithfulness | "
-        f"{_fmt_ratio(metrics.faithfulness)} | {metrics.ragas_samples} |",
+        f"| 质量 | faithfulness | {_fmt_ratio(metrics.faithfulness)} | {metrics.ragas_samples} |",
         "| 质量 | answer_relevancy | "
         f"{_fmt_ratio(metrics.answer_relevancy)} | {metrics.ragas_samples} |",
         "| 质量 | context_precision | "
@@ -881,9 +887,7 @@ def render_markdown(
     if not failed and not interrupted:
         lines.append("本期无失败。")
     else:
-        counts = summarize(
-            [FailureCategory(value) for value in item.categories] for item in failed
-        )
+        counts = summarize([FailureCategory(value) for value in item.categories] for item in failed)
         lines += ["| 分类 | 条数 | 归因性质 |", "|---|---|---|"]
 
         for name, count in counts.items():
@@ -941,6 +945,47 @@ def _fmt_cost(value: float | None, currency: str | None) -> str:
     return f"{value:.6f} {currency or ''}".strip()
 
 
+def prompt_digest(active: dict[str, str]) -> str:
+    """把一组生效版本压成一个短指纹：两期报告"prompt 变没变"一列就能比。
+
+    用版本号组合不行——`w4-v1` 被复用（改内容没升版）时组合串一模一样，
+    而实际内容已经不同。所以压的是 `id@version#digest` 全串。
+    """
+
+    text = "\n".join(f"{key}={value}" for key, value in sorted(active.items()))
+
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def prompt_snapshot() -> dict[str, Any] | None:
+    """本期评测用的 prompt 资产快照。
+
+    比 `judge.rubric` 宽一层：那只记裁判那把尺，这里记**全部**生效资产。
+    理由是同一个：一期分数变差，第一个要排除的嫌疑就是"是不是 prompt 改了"。
+
+    资产没装（只装了框架包）时返回 `None`，让报告如实写"未登记"——
+    编一个空表会让人以为"确实没有 prompt"，而那是另一回事。
+    """
+
+    try:
+        registry = PromptRegistry()
+    except PromptError:
+        return None
+
+    active = registry.pin_map()
+
+    return {
+        "digest": prompt_digest(active),
+        "active": active,
+        # 只有「pin 到了非最高版」才进这个列表。把"pin 到最高版"也记进来，
+        # 会让每期报告都长着一行回滚标记，真正的回滚反而看不出来。
+        "pinned": [prompt_id for prompt_id in registry.ids() if registry.pinned(prompt_id)],
+        "scenes": {
+            scene: [doc.ref for doc in docs] for scene, docs in registry.by_scene().items() if docs
+        },
+    }
+
+
 def snapshot(
     results: list[EvalResult],
     metrics: TaskMetrics,
@@ -950,6 +995,7 @@ def snapshot(
     golden_path: Path,
     golden_digest: str,
     judged_alias: str | None = None,
+    prompts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """落盘结构：与 W44/W45 的 `metrics` 对齐，离线结果只写 `pipeline`。"""
 
@@ -1000,6 +1046,9 @@ def snapshot(
         "answer_relevancy": metrics.answer_relevancy,
         "context_precision": metrics.context_precision,
     }
+    # prompt 资产快照：这一期数字是在哪套模板上测出来的。
+    # `null` 表示资产未安装——是可解释的状态，不是"忘了写"。
+    payload["prompts"] = prompts
 
     if mode == "offline":
         # 离线跑通 ≠ 系统好（ADR-W3-01 D2）：quality 保持 null，离线数字进 pipeline。
@@ -1029,6 +1078,19 @@ def current_week() -> str:
 
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def _display_path(path: Path) -> str:
+    """仓库内显示相对路径，仓库外显示绝对路径。
+
+    `relative_to(REPO_ROOT)` 在 `--out-dir /tmp/...` 时会抛 ValueError——
+    一个纯显示问题不该让整批评测在最后一步崩掉。
+    """
+
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -1116,9 +1178,13 @@ async def _run(args: argparse.Namespace) -> int:
             )
 
     if not args.no_write:
-        HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-        json_path = HISTORY_DIR / f"{week}-eval.json"
-        md_path = HISTORY_DIR / f"{week}-w3-eval.md"
+        # 默认写 history；A/B 对照（prompt_promote）要指到临时目录，
+        # 否则两条臂写同一个文件名，后跑的覆盖先跑的。
+        out_dir = Path(args.out_dir).expanduser() if args.out_dir else HISTORY_DIR
+        out_dir.mkdir(parents=True, exist_ok=True)
+        json_path = out_dir / f"{week}-eval.json"
+        md_path = out_dir / f"{week}-w3-eval.md"
+        prompts = prompt_snapshot()
 
         json_path.write_text(
             json.dumps(
@@ -1130,6 +1196,7 @@ async def _run(args: argparse.Namespace) -> int:
                     golden_path=golden_path,
                     golden_digest=digest,
                     judged_alias=judged_alias,
+                    prompts=prompts,
                 ),
                 ensure_ascii=False,
                 indent=2,
@@ -1139,11 +1206,18 @@ async def _run(args: argparse.Namespace) -> int:
         )
         md_path.write_text(
             render_markdown(
-                results, metrics, mode=mode, week=week, golden_digest=digest
+                results,
+                metrics,
+                mode=mode,
+                week=week,
+                golden_digest=digest,
+                prompts=prompts,
             ),
             "utf-8",
         )
-        print(f"\n已写入 {json_path.relative_to(REPO_ROOT)} 与 {md_path.relative_to(REPO_ROOT)}")
+
+        for path in (json_path, md_path):
+            print(f"\n已写入 {_display_path(path)}")
 
     elapsed = time.perf_counter() - started
     print(f"耗时 {elapsed:.2f}s")
@@ -1160,6 +1234,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live", action="store_true", help="在线档（需 .env.local 的 key）")
     parser.add_argument("--break-case", default=None, help="把指定 case 的判据改坏（反向验证）")
     parser.add_argument("--no-write", action="store_true", help="不落盘（只看输出）")
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="报告输出目录（默认 evals/history）。A/B 对照必须指到临时目录",
+    )
     parser.add_argument("--week", default=None, help="覆盖报告期号，如 2026-W46")
     parser.add_argument(
         "--judge", action="store_true", help="顺带跑 judge（离线档为规则基线，在线档走 strong）"

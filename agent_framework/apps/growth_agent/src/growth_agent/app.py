@@ -29,6 +29,7 @@ from typing import Any
 from agent_framework import Settings, build_gateway, configure_logging
 from agent_framework import __version__ as framework_version
 from agent_framework.llm import LLMGateway
+from agent_framework.prompts import bind_observability
 from agent_framework.server import RequestIDMiddleware, install_api_key_auth, install_error_handlers
 from fastapi import FastAPI
 
@@ -61,6 +62,10 @@ def create_app(
     # 产品应用同样要配：否则本进程里的 RequestLog 会被静默丢弃，
     # 表现为"框架说它记了日志，产品侧一条都查不到"。
     configure_logging()
+    # prompt 版本同样在边界注册。产品侧现在只有 judge 那份是外置资产，
+    # 其余还拼在代码里（由 `assets.prompt_versions()` 以 `module:` 前缀记录），
+    # 所以这里注册表可能只有一条——**一条也是对的，空表才是错的**。
+    bind_observability()
 
     resolved_settings = settings or Settings()
     resolved_gateway = gateway if gateway is not None else build_gateway(resolved_settings)

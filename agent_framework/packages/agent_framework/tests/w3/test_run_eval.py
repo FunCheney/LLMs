@@ -279,3 +279,92 @@ def test_markdown_has_four_blocks_and_offline_disclaimer() -> None:
     assert "judge_score（1–5）" in text
     assert "null（未开 judge）" in text
     assert "faithfulness" in text
+
+
+# --------------------------------------------------------------------------- #
+# prompt 资产入报告（W12）：一期数字必须能回答"测的是哪版模板"
+# --------------------------------------------------------------------------- #
+
+
+def test_snapshot_records_which_prompt_assets_were_under_test() -> None:
+    from evals.metrics import aggregate
+
+    results = _results()
+    prompts = {
+        "digest": "109a7f8452c4",
+        "active": {"judge.answer-quality": "judge.answer-quality@w4-v1#6408c1bf7bb6"},
+        "pinned": [],
+        "scenes": {"judge": ["judge.answer-quality@w4-v1"]},
+    }
+    payload = run_eval.snapshot(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_path=GOLDEN,
+        golden_digest="deadbeef",
+        prompts=prompts,
+    )
+
+    assert payload["prompts"]["active"]["judge.answer-quality"].endswith("#6408c1bf7bb6")
+
+
+def test_missing_assets_are_null_not_an_empty_table() -> None:
+    """`{}` 会被读成"确实没有 prompt"，`null` 才是"这份报告没登记"。
+
+    两者在排查时指向完全不同的方向：前者要查"资产怎么没了"，
+    后者要查"这个部署有没有装资产"。
+    """
+
+    from evals.metrics import aggregate
+
+    results = _results()
+    payload = run_eval.snapshot(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_path=GOLDEN,
+        golden_digest="deadbeef",
+        prompts=None,
+    )
+
+    assert payload["prompts"] is None
+
+
+def test_markdown_flags_a_pinned_rollback() -> None:
+    """回滚期间的低分是"按了回滚键"，不是"prompt 变差"。报告必须写出来。"""
+
+    from evals.metrics import aggregate
+
+    results = _results()
+    prompts = {
+        "digest": "deadbeefcafe",
+        "active": {"judge.answer-quality": "judge.answer-quality@w4-v0#1111111111"},
+        "pinned": ["judge.answer-quality"],
+        "scenes": {"judge": ["judge.answer-quality@w4-v0"]},
+    }
+    text = run_eval.render_markdown(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_digest="deadbeef",
+        prompts=prompts,
+    )
+
+    assert "pin 回滚状态" in text
+    assert "deadbeefcafe" in text
+
+
+def test_prompt_digest_changes_when_a_version_is_republished_with_new_content() -> None:
+    """版本号相同、指纹不同，也必须算出不同的合成指纹。
+
+    否则"同一版本被复用"这件事在趋势图上完全看不出来——而它正是
+    两周分数不可比的典型原因。
+    """
+
+    first = run_eval.prompt_digest({"p": "p@v1#aaaaaaaaaaaa"})
+    second = run_eval.prompt_digest({"p": "p@v1#bbbbbbbbbbbb"})
+
+    assert first != second

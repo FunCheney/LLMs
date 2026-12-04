@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -58,6 +58,37 @@ def current_trace_id() -> str:
 
 def current_span_id() -> str:
     return span_id_var.get()
+
+
+# --------------------------------------------------------------------------- #
+# 进程级 prompt 版本表（W12）
+# --------------------------------------------------------------------------- #
+#
+# 为什么不放 contextvar：prompt 版本在进程启动时由 pin 定死，整个生命周期不变，
+# 是**进程属性**而不是请求属性。做成 contextvar 会诱使有人「按请求切 prompt」，
+# 那样一致性校验与成本归因全部失效。
+#
+# 为什么由应用边界注册而不是让 emit 自己去扫目录：`observability` 是 W1 的根，
+# 不该反向依赖 prompt 资产与 YAML 解析。这里只留一个空容器，谁有资产谁填。
+
+_prompt_versions: dict[str, str] = {}
+
+
+def register_prompt_versions(versions: Mapping[str, str]) -> None:
+    """注册本次进程生效的 prompt 版本（`id → id@version#digest`）。
+
+    重复调用是覆盖而不是合并：进程只有一个真相，合并会让「新资产未注册」
+    看起来像「旧资产还在生效」。
+    """
+
+    _prompt_versions.clear()
+    _prompt_versions.update(versions)
+
+
+def current_prompt_versions() -> dict[str, str]:
+    """读不到时返回空字典：**没注册**与「没有 prompt」是两件事，由读者区分。"""
+
+    return dict(_prompt_versions)
 
 
 @contextmanager
@@ -133,11 +164,24 @@ class RequestLog:
     # 加进同一个格子，而这两件事的处置完全相反。
     cache_hit: bool = False
 
+    # W12 追加：这条请求用的是哪几份 prompt（`id → id@version#digest`）。
+    #
+    # 为什么不只写进评测报告：报告只覆盖「评测那一刻」，而线上被追问的是
+    # 「上周三那条答错的 trace 用的是哪版 prompt」。只有日志里带版本，
+    # 才能从一条 trace 反查到版本、再反查到当时的评测与回滚目标。
+    #
+    # 带指纹而不只是版本号：版本号被复用（改了内容没升版）时，日志里两个
+    # `w4-v1` 无法区分，而指纹是唯一证据。
+    prompt_versions: dict[str, str] = field(default_factory=dict)
+
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["request_id"] = self.request_id or "-"
         payload["trace_id"] = self.trace_id or "-"
         payload["span_id"] = self.span_id or "-"
+        # 稳定排序：同一套资产两次跑出的日志要逐字节可比，否则 diff 全是噪声。
+        # 空字典原样保留——「没注册」本身就是要被看见的信号，不该伪装成 "-"。
+        payload["prompt_versions"] = dict(sorted(self.prompt_versions.items()))
 
         return payload
 
@@ -149,6 +193,9 @@ def emit(record: RequestLog, *, logger: logging.Logger | None = None) -> None:
 
     trace_id / span_id 在这里统一补：调用方（client.py 的 6 处 emit）
     不用各自去读 contextvar，少写一处就少一个"日志里 trace 断掉"的可能。
+
+    prompt 版本同理：在**这里**补而不是让 6 处调用点各自填。少填一处，
+    那条 trace 就再也反查不到它跑的是哪版 prompt——而它恰好可能是出问题的那条。
     """
 
     target = logger or _LOG
@@ -159,9 +206,10 @@ def emit(record: RequestLog, *, logger: logging.Logger | None = None) -> None:
     if not record.span_id:
         record.span_id = current_span_id()
 
-    target.info(
-        json.dumps(record.as_dict(), ensure_ascii=False, default=str, sort_keys=True)
-    )
+    if not record.prompt_versions:
+        record.prompt_versions = current_prompt_versions()
+
+    target.info(json.dumps(record.as_dict(), ensure_ascii=False, default=str, sort_keys=True))
 
 
 def emit_candidate_failure(alias: str, attempt: int, code: str, message: str) -> None:
@@ -239,9 +287,7 @@ def compute_cost(pricing: Pricing, usage: Usage) -> float:
       而"成本恒为 0"会让 W11 的熔断器彻底失效。
     """
 
-    raw = (
-        usage.input_tokens * pricing.input + usage.output_tokens * pricing.output
-    ) / pricing.per
+    raw = (usage.input_tokens * pricing.input + usage.output_tokens * pricing.output) / pricing.per
 
     return round(raw, 6)
 

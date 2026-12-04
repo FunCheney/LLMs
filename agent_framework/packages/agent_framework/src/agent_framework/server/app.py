@@ -28,6 +28,7 @@ from agent_framework.bootstrap import build_gateway, build_limiter
 from agent_framework.exporters import build_exporter
 from agent_framework.llm.client import LLMGateway
 from agent_framework.observability import configure_logging
+from agent_framework.prompts import bind_observability
 from agent_framework.queue.base import TaskQueue
 from agent_framework.queue.inmemory import InMemoryTaskQueue
 from agent_framework.resilience.concurrency import ConcurrencyLimiter
@@ -51,6 +52,10 @@ def create_app(
 ) -> FastAPI:
     # 应用边界才配日志：库本身不擅自改宿主的 logging 配置。
     configure_logging()
+    # 同理在边界注册 prompt 版本：之后这条进程产出的每条 RequestLog 都带
+    # `prompt_versions`，一条 trace 四跳内能查到"当时跑的是哪版 prompt"。
+    # 资产缺失时它只留 warning 不阻断启动——服务先能跑，事故时再补资产。
+    bind_observability()
 
     resolved_gateway = gateway if gateway is not None else build_gateway()
     settings = resolved_gateway.settings
