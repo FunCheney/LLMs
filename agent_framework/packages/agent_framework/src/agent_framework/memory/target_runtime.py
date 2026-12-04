@@ -112,9 +112,13 @@ class TargetMemoryRuntime:
         answer.py:230-240 在 memory == "governed" 时：
 
             memory.recall_for_query(question) → 长期记忆召回
-            memory.session_view(session_id) → MemoryRuntime.session_view()（memory.py:368-375）→ target.context_material() + build_messages_from_material()，只做视图拼接，不计数、不压缩
-            _build_messages()（answer.py:279-345）把历史、记忆、资料转成 ContextItem，由 context/allocate() 做五槽预算裁剪 → gateway.chat()
-            回答后 answer.py:260-263 调 record_turn() 落地事件（只记用户轮和最终回答，工具调用/检查点/恢复这几个时机也没接）
+            memory.session_view(session_id) → MemoryRuntime.session_view()
+                （memory.py:368-375）→ target.context_material()
+                + build_messages_from_material()，只做视图拼接，不计数、不压缩
+            _build_messages()（answer.py:279-345）把历史、记忆、资料转成
+                ContextItem，由 context/allocate() 做五槽预算裁剪 → gateway.chat()
+            回答后 answer.py:260-263 调 record_turn() 落地事件
+                （只记用户轮和最终回答，工具调用/检查点/恢复这几个时机也没接）
         模型调用前：读三件套 → 计数 → 压缩/回读 → 返回消息。
 
         超预算且无法压缩时抛 `ContextBudgetExceeded`——明确返回容量问题，
