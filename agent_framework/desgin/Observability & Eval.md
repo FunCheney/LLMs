@@ -24,7 +24,7 @@
 
 ### 1.2 边界（当前明确不做）
 
-- **不为未出现的跨进程排障需求提前引入 OpenTelemetry**。语义对齐 OTel GenAI 规范，但实现路径不绑定；当前用轻量 `Span` + `LangfuseExporter`，引入条件与检查单由 `OpenTelemetry.md` 承接。
+- **不为未出现的跨进程排障需求提前引入 OpenTelemetry**。语义对齐 OTel GenAI 规范，但实现路径不绑定；当前用轻量 `Span` + `TracePipeline` + `LangfuseExporter`，引入条件与检查单由 `OpenTelemetry.md` 承接。本文 §3.1 的运行时观测已按四级树落地，但 §10 检查单未触发，Collector / W3C 传播仍属目标态。
 - **不重建评测框架**。`run_eval.py` / `regression_gate.py` / `llm_judge.py` 是唯一判分实现，新增能力以资产和包装脚本外置，不塞进框架内核。
 - **不追求统计显著性、不造反馈信号**。样本量不足时只提示风险；没有真实用户反馈渠道前，相关数据一律标注为「自用 / 演练」，反馈信号显式记 `unavailable`。
 
@@ -60,10 +60,10 @@
 flowchart TB
     subgraph ON["线上 · 可观测（§3.1）"]
         direction TB
-        REQ["用户请求"] --> LOOP["Agent Loop / LLMClient<br/>llm/client.py"]
-        LOOP --> SPAN["span 包裹每次真实调用<br/>tracing.py · contextvar"]
+        REQ["用户请求"] --> LOOP["Agent Loop / LLMClient<br/>routes_agent.py · llm/client.py"]
+        LOOP --> SPAN["四级 span 树<br/>agent.run / agent.step / gen_ai.chat / tool.execute"]
         LOOP --> LOG["emit(RequestLog) 结构化日志<br/>observability.py"]
-        SPAN --> EXP["_safe_export → TraceExporter<br/>tracing.py / exporters/langfuse.py"]
+        SPAN --> EXP["_safe_export → TracePipeline → TraceExporter<br/>tracing.py / exporters/pipeline.py · langfuse.py"]
         LOG --> SLO["工程 SLO<br/>ops/slo.py"]
         EXP --> STORE["Trace / 日志存储<br/>缺 key → NoopExporter"]
     end
@@ -110,7 +110,7 @@ flowchart TB
 
 ### 3.1 树状追踪数据模型
 
-一次用户请求建模为层级树，所有耗时与成本向根节点聚合。**Session 是分组维度，不单独成 Span**；语义层级对齐 OTel GenAI 的四级规范（`agent.run` / `agent.step` / `gen_ai.chat` / `tool.execute`，见 `OpenTelemetry.md` §3.1）。**当前实现的 Span 名是 `llm.call`**（`llm/client.py`），重试一次即一个 Span；四级命名属于目标态语义，读代码时不要按 `gen_ai.chat` 去找实现。
+一次用户请求建模为层级树，所有耗时与成本向根节点聚合。**Session 是分组维度，不单独成 Span**；语义层级对齐 OTel GenAI 的四级规范（`agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}`，见 `OpenTelemetry.md` §3.1）。**四级命名已是当前实现**（ADR-W13-01）：`server/middleware.py` 开 root、`planner/` 每轮开 step、`llm/client.py` 开 generation（重试一次仍一个 Span）、`skills/executor.py` 开 tool。旧名 `llm.call` 只存在于历史文档与旧报告，兼容映射集中在 `semantics.LEGACY_NAMES`；**语义属性与 Span 名只有 `semantics.py` 一份表**（R3），新增字段先补表再改埋点。run 级聚合写进 root span 属性，不发第二条结构化日志，避免 `ops/slo.py` 重复计数。
 
 | 层级 | 职责与核心字段 | 关键观测指标 |
 |---|---|---|
@@ -120,7 +120,7 @@ flowchart TB
 | LLM Span（模型调用） | 每次模型请求快照：输入消息、System Prompt 版本、模型名、推理过程、输出、Tool Calls | 首字延迟（TTFT）、总耗时、输入/输出 Token、预估费用 |
 | Tool / Retrieval Span | 每次工具执行或 RAG 检索：工具名、入参、出参、报错堆栈、命中文档分数 | 工具成功率、外部接口耗时、超时/重试次数 |
 
-配套机制：生命周期钩子零侵入埋点、异步非阻塞批量导出、导出前脱敏与分级采样（错误与慢请求全量保留）、`trace_id` 与 `checkpoint_id` 绑定以支持从任意中间步骤离线回放。
+配套机制（均已在 `exporters/pipeline.py` 落地）：生命周期钩子零侵入埋点、`export()` 只入队立即返回的有界队列 + 后台批量导出、导出前脱敏、**按整条 trace 的尾部采样**（错误与慢请求 100% 保留，其余按 `trace_sample_ratio` 用 `sha256(trace_id)` 确定性抽样，绝不断树）、`trace_id` 与 `state.checkpoint_id` 绑定以支持从任意中间步骤离线回放（当前用 `trace_id:turn` 作逻辑回放点）。Collector 侧的脱敏 / 保留期 / spanmetrics 仍属 `OpenTelemetry.md` 目标态。
 
 **单次请求的采集时序**（对着 `llm/client.py` → `tracing.py` → `observability.py` → `exporters/langfuse.py` 读）：
 
@@ -128,30 +128,37 @@ flowchart TB
 sequenceDiagram
     autonumber
     participant U as 用户/API
+    participant M as middleware.py
     participant C as llm/client.py
     participant V as observability.py contextvar
     participant T as tracing.py span
+    participant P as exporters/pipeline.py
     participant E as exporters/langfuse.py
     participant S as 日志与 ops/slo.py
 
-    U->>C: chat() 进入（request_scope / trace_scope 已设 trace_id）
-    C->>T: async with span("llm.call", alias, attempt, ...)
+    U->>M: 请求进入（request_scope / trace_scope / run_scope 设 ID 与主体维度）
+    M->>T: async with span("agent.run", kind=agent) 开 root
     T->>V: current_trace_id() / current_span_id()
-    V-->>T: 生成 Span，set span_id_var（嵌套自动成树）
+    V-->>T: 生成 Span，set span_id_var（嵌套自动成四级树）
+    M->>C: 路由 → agent loop / gateway.chat()
+    C->>T: async with span("gen_ai.chat", kind=generation, ...)
     C->>C: 一次真实 HTTP / 流式调用（重试一次一个 span）
+    C->>T: add_event("gen_ai.first_token")（流式首 token）
     C->>V: emit(RequestLog(...))
     V->>V: 统一补 trace_id / span_id / prompt_versions
     V-->>S: JSON 结构化日志（sort_keys）
-    C-->>T: 退出 async with（正常或异常）
+    C-->>T: 退出 generation span（正常或异常）
+    M-->>T: 退出 root span，写 agent.finish_reason
     T->>T: finally：算 latency_ms、reset contextvar、记 error 类型
-    T->>E: _safe_export([span])（异常兜住，不影响主流程）
+    T->>P: _safe_export([span])（异常兜住，不影响主流程）
+    P->>P: 按 trace_id 缓冲整树；root 到达时按 status/latency 决定保留
+    P-->>E: 后台批量 export（缺 key → NoopExporter）
     E->>E: _sanitize(capture=False) → 只留 {len, sha256[:8]}
-    E-->>S: 异步批量导出（缺 key → NoopExporter）
-    C-->>U: 返回回答
-    Note over S: RequestLog → 可用性 / 首 token p95 / 单任务成本；<br/>Span → 单次排障下钻
+    M-->>U: 返回回答
+    Note over S,P: RequestLog → 可用性 / 首 token p95 / 单任务成本；<br/>Span 树 → 单次排障下钻；采样只按整条 trace
 ```
 
-要点：`emit()` 与 `span()` 是**并行的两条出口**，共用同一组 contextvar；`emit()` 统一补齐 `trace_id` / `span_id` / `prompt_versions`，调用方不各自读 contextvar——这是 R3「语义口径唯一」在代码里的落点。`_safe_export()` 兜住所有导出异常，是 R2「观测不侵入主链路」的落点。
+要点：`emit()` 与 `span()` 是**并行的两条出口**，共用同一组 contextvar；`emit()` 统一补齐 `trace_id` / `span_id` / `prompt_versions`，调用方不各自读 contextvar——这是 R3「语义口径唯一」在代码里的落点，`semantics.py` 则是属性名的唯一表。`_safe_export()` 兜住所有导出异常、`TracePipeline.export()` 只入队不等待网络，是 R2「观测不侵入主链路」的两个落点；`add_event()` 无当前 span 时静默跳过，护栏链路不必为了打事件而依赖 span 对象。
 
 ### 3.2 评测三层维度
 
@@ -203,7 +210,7 @@ flowchart LR
 |---|---|---|
 | R1 | **内核极简、能力外置**：新增能力以资产和脚本形式接入 | 把评测逻辑写进 `agent_framework` 内核 |
 | R2 | **观测不侵入主链路**：零侵入埋点、异步非阻塞、缺 key 降级为 Noop、正文默认不采集 | 导出超时拖慢请求；正文无授权落盘 |
-| R3 | **语义口径唯一**：Span 属性映射表与判据定义只有一份，新增字段先补表再改埋点 | 多个服务各写一套 `langfuse.*` / 各自的评分锚 |
+| R3 | **语义口径唯一**：Span 属性映射表（`semantics.py`，设计口径在 `OpenTelemetry.md` §3.1）与判据定义只有一份，新增字段先补表再改埋点 | 多个服务各写一套 `langfuse.*` / 各自的评分锚 |
 | R4 | **规则能判的不用模型**：参数、格式、状态码、单位、容差先走确定性检查 | 用 LLM 判断 JSON 是否合法 |
 | R5 | **评价失败不是业务失败**：解析失败、采集缺 span、样本读不到单独分列 | 把 4 条解析失败读成「质量退化」 |
 | R6 | **校准集与验收集不混用**：按 case 而非标注行切分、按难度与有无引用分层、冻结后只跑一次 | 看着验证集结果再改一版 Rubric |
@@ -262,7 +269,7 @@ flowchart LR
 
 | 本文章节 | 现有实现落点 |
 |---|---|
-| §3.1 树状追踪 | `observability.py`（`RequestLog` / contextvar）、`tracing.py`（`Span` / `TraceExporter`）、`exporters/langfuse.py` |
+| §3.1 树状追踪 | `semantics.py`（唯一口径表）、`observability.py`（`RequestLog` / contextvar / `run_scope`）、`tracing.py`（`Span` / `SpanEvent` / `TraceExporter` / `add_event`）、`exporters/pipeline.py`（采样与批量）、`exporters/langfuse.py`（语义映射）、`server/middleware.py`（root）、`server/routes_agent.py`（loop 宿主） |
 | §3.2–3.3 评测与裁判 | `evals/golden/`、`evals/judge/rubric.py`、`llm_judge.py`、`evals/scripts/w3/run_eval.py` |
 | §3.4 / §5 闭环与判定 | `evals/scripts/w4/regression_gate.py`、`judge_agreement.py`、`ops/slo.py`、`ops/alerts.yml` |
 | §5 版本与发布 | `prompts/`（`PromptRegistry` / `LINEAGE.md`）、`evals/scripts/w12/prompt_promote.py`、`evals/history/` |
@@ -310,7 +317,7 @@ flowchart TD
 ### 7.2 两份专项设计的分工
 
 - **落地路线**：`eval-evolution-design.md` 的 P0–P3 承接「版本可复现 → 样本闭环 → Judge 可信度 → 在线质量与自动回归」。顺序是硬约束：先钉版本，才有可归因的样本与评分；反过来做只会得到一堆无法解释的线上数字。
-- **目标态架构**：`OpenTelemetry.md` 定义 OTel + Langfuse 的四级 Span 树、Collector 治理与接入面，并给出引入检查单。检查单未触发前不实施；触发后也不得替换 §5 的判分口径。
+- **目标态架构**：`OpenTelemetry.md` 定义 OTel + Langfuse 的四级 Span 树、Collector 治理与接入面，并给出引入检查单。检查单未触发前不实施；触发后也不得替换 §5 的判分口径。**注意区分两件事**：四级 Span 命名与语义属性属于本文 §3.1，已在轻量 Span 上落地（ADR-W13-01）；OTel SDK / Collector / W3C 传播属于引入检查单裁决的目标态，本次没有做。
 
 ### 7.3 域内阅读顺序
 

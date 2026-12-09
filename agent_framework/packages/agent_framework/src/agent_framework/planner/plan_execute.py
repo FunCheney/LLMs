@@ -12,6 +12,15 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
+from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
+from ..semantics import (
+    A_CHECKPOINT_ID,
+    A_FINISH_REASON,
+    A_STEP_INDEX,
+    SpanKind,
+    step_name,
+)
+from ..tracing import span
 from .base import (
     STATUS_ABORTED,
     STATUS_COMPLETED,
@@ -91,61 +100,74 @@ class PlanExecutePlanner(PlannerBase):
             plan = plan.with_status(step.id, StepStatus.RUNNING)
 
             self._trace.turns += 1
-            decision = await self._ask_next(
-                self._state(task=task, step=step, done_goals=_done_goals(plan))
-            )
-            self._meter.charge_tokens(decision.tokens)
-            self._trace.tokens += decision.tokens
-
-            if decision.is_finish:
-                if decision.text.strip():
-                    answers.append(decision.text.strip())
-                plan = plan.with_status(step.id, StepStatus.DONE)
-                continue
-
-            record = await self.runner.run(decision, step_id=step.id)
-            self._record(record)
-
-            if record.status == "ok":
-                plan = plan.with_status(step.id, StepStatus.DONE)
-                continue
-
-            # -- 失败：重规划 -------------------------------------------------- #
-            plan = plan.with_status(step.id, StepStatus.FAILED)
-            if self._meter.replans_exhausted():
-                return self._partial(
-                    task,
-                    StopReason.MAX_REPLANS,
-                    plan,
-                    answers,
-                    detail=(
-                        f"步骤 {step.id} 失败（{record.code or record.status}），"
-                        f"已重规划 {self._meter.replans} 次达上限"
-                    ),
+            bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
+            async with span(
+                step_name(self._trace.turns),
+                kind=SpanKind.AGENT,
+                attributes={
+                    A_STEP_INDEX: self._trace.turns,
+                    A_CHECKPOINT_ID: current_checkpoint_id(),
+                    A_FINISH_REASON: "completed",
+                },
+            ) as step_span:
+                decision = await self._ask_next(
+                    self._state(task=task, step=step, done_goals=_done_goals(plan))
                 )
+                self._meter.charge_tokens(decision.tokens)
+                self._trace.tokens += decision.tokens
 
-            self._meter.count_replan()
-            self._trace.replans += 1
-            fresh = await self._reasoner.replan(plan, step)
-            merged = _merge_replan(plan, fresh)
-            self._trace.plan_fingerprints.append(merged.fingerprint)
+                if decision.is_finish:
+                    if decision.text.strip():
+                        answers.append(decision.text.strip())
+                    plan = plan.with_status(step.id, StepStatus.DONE)
+                    continue
 
-            seen_plans[merged.fingerprint] = seen_plans.get(merged.fingerprint, 0) + 1
-            # 阈值是 2：原计划算第一次提交，重规划又给出同一份就是第二次。
-            # 阈值 3 看起来"更宽容"，实际会让第二次重复的那一轮**真的执行**，
-            # 于是同一个失败被花两遍钱——而它的指纹早就告诉我们不会有新结果。
-            if seen_plans[merged.fingerprint] >= 2:
-                return self._partial(
-                    task,
-                    StopReason.PLAN_LOOP,
-                    merged,
-                    answers,
-                    detail=(
-                        f"重规划产出的计划与前次相同（指纹 {merged.fingerprint}），"
-                        "判定为原地打转，中止"
-                    ),
-                )
-            plan = merged
+                record = await self.runner.run(decision, step_id=step.id)
+                self._record(record)
+                step_span.attributes["tool.status"] = record.status
+
+                if record.status == "ok":
+                    plan = plan.with_status(step.id, StepStatus.DONE)
+                    continue
+
+                # -- 失败：重规划 ---------------------------------------------- #
+                plan = plan.with_status(step.id, StepStatus.FAILED)
+                if self._meter.replans_exhausted():
+                    step_span.attributes[A_FINISH_REASON] = "max_steps"
+                    return self._partial(
+                        task,
+                        StopReason.MAX_REPLANS,
+                        plan,
+                        answers,
+                        detail=(
+                            f"步骤 {step.id} 失败（{record.code or record.status}），"
+                            f"已重规划 {self._meter.replans} 次达上限"
+                        ),
+                    )
+
+                self._meter.count_replan()
+                self._trace.replans += 1
+                fresh = await self._reasoner.replan(plan, step)
+                merged = _merge_replan(plan, fresh)
+                self._trace.plan_fingerprints.append(merged.fingerprint)
+
+                seen_plans[merged.fingerprint] = seen_plans.get(merged.fingerprint, 0) + 1
+                # 阈值是 2：原计划算第一次提交，重规划又给出同一份就是第二次。
+                # 阈值 3 看起来"更宽容"，实际会让第二次重复的那一轮**真的执行**，
+                # 于是同一个失败被花两遍钱——而它的指纹早就告诉我们不会有新结果。
+                if seen_plans[merged.fingerprint] >= 2:
+                    step_span.attributes[A_FINISH_REASON] = "interrupted"
+                    return self._partial(
+                        task,
+                        StopReason.PLAN_LOOP,
+                        merged,
+                        answers,
+                        detail=(
+                            f"重规划产出的计划与前次相同（指纹 {merged.fingerprint}），"
+                            "判定为原地打转，中止"
+                        ),
+                    )
+                plan = merged
 
         # -- 成文 -------------------------------------------------------------- #
         composed = await self._compose(task=task, done_goals=_done_goals(plan))

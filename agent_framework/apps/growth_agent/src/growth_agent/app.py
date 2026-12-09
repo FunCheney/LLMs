@@ -26,11 +26,25 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from agent_framework import Settings, build_gateway, configure_logging
+from agent_framework import (
+    Settings,
+    build_gateway,
+    configure_exporter,
+    configure_logging,
+)
 from agent_framework import __version__ as framework_version
+from agent_framework.exporters import build_pipeline
 from agent_framework.llm import LLMGateway
 from agent_framework.prompts import bind_observability
-from agent_framework.server import RequestIDMiddleware, install_api_key_auth, install_error_handlers
+from agent_framework.server import (
+    RequestIDMiddleware,
+    build_agent_runtime,
+    install_api_key_auth,
+    install_error_handlers,
+)
+from agent_framework.server import (
+    router as agent_router,
+)
 from fastapi import FastAPI
 
 import growth_agent
@@ -69,23 +83,31 @@ def create_app(
 
     resolved_settings = settings or Settings()
     resolved_gateway = gateway if gateway is not None else build_gateway(resolved_settings)
+    # W13：产品侧同样要装配观测出口。之前只有框架 server/app.py 配了 exporter，
+    # 本进程产出的 span 全部落到 NoopExporter，表现为"框架说记了，产品侧查不到"。
+    resolved_exporter = build_pipeline(resolved_settings)
+    configure_exporter(resolved_exporter)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             yield
         finally:
-            # 先放检索（线程池 + 模型），再放网关（httpx 连接池）。
+            # 先放检索（线程池 + 模型），再放网关（httpx 连接池），最后排空 trace 队列。
             # 顺序反了不会报错，但会让"退出时挂住"的排查从线程池开始——
-            # 而真正的原因可能是网关连接没关。
+            # 而真正的原因可能是网关连接没关或队列还没 flush。
             await close_runtime(app)
             await app.state.gateway.aclose()
+            await app.state.exporter.aclose()
 
     app = FastAPI(
         title="growth-agent", version=growth_agent.__version__, lifespan=lifespan
     )
 
     app.state.gateway = resolved_gateway
+    app.state.exporter = resolved_exporter
+    # W13：产品侧也挂上 agent loop，四级树在 8100 端口的进程里同样成立。
+    app.state.agent_runtime = build_agent_runtime(resolved_gateway)
     app.state.settings = resolved_settings
     # 惰性装配用。Lock 在没有运行中的事件循环时也能构造（3.10+）。
     app.state.rag_lock = asyncio.Lock()
@@ -110,6 +132,7 @@ def create_app(
     app.include_router(memory_router)
     app.include_router(tools_router)
     app.include_router(article_router)
+    app.include_router(agent_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -13,6 +13,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
+from ..semantics import (
+    A_CHECKPOINT_ID,
+    A_FINISH_REASON,
+    A_STEP_INDEX,
+    SpanKind,
+    step_name,
+)
+from ..tracing import span
 from .base import (
     STATUS_COMPLETED,
     STATUS_PARTIAL,
@@ -63,36 +72,50 @@ class ReActPlanner(PlannerBase):
                 return self._partial(task, stop, answers)
 
             self._trace.turns += 1
-            decision = await self._ask_next(self._state(task=task))
-            self._meter.charge_tokens(decision.tokens)
-            self._trace.tokens += decision.tokens
+            # §3.1 L2：一轮「思考—行动—观察」= 一个 step span。checkpoint 用
+            # `trace_id:turn` 作逻辑回放点，接真实 Checkpoint 时只换 id、不换字段。
+            bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
+            async with span(
+                step_name(self._trace.turns),
+                kind=SpanKind.AGENT,
+                attributes={
+                    A_STEP_INDEX: self._trace.turns,
+                    A_CHECKPOINT_ID: current_checkpoint_id(),
+                    A_FINISH_REASON: "completed",
+                },
+            ) as step_span:
+                decision = await self._ask_next(self._state(task=task))
+                self._meter.charge_tokens(decision.tokens)
+                self._trace.tokens += decision.tokens
 
-            if decision.is_finish:
-                if decision.text.strip():
-                    answers.append(decision.text.strip())
-                return self._result(
-                    task=task,
-                    status=STATUS_COMPLETED,
-                    reason=StopReason.COMPLETED,
-                    answer="\n".join(answers),
-                )
+                if decision.is_finish:
+                    if decision.text.strip():
+                        answers.append(decision.text.strip())
+                    return self._result(
+                        task=task,
+                        status=STATUS_COMPLETED,
+                        reason=StopReason.COMPLETED,
+                        answer="\n".join(answers),
+                    )
 
-            record = await self.runner.run(decision)
-            self._record(record)
+                record = await self.runner.run(decision)
+                self._record(record)
+                step_span.attributes["tool.status"] = record.status
 
-            if record.status == "ok":
-                continue
+                if record.status == "ok":
+                    continue
 
-            # ReAct 没有计划可重规划，失败只能"再试一次"。**这正是它的缺陷**：
-            # 试到预算耗尽为止，而耗尽的原因是同一个错误被重复了 8 次。
-            # 这里如实保留这个行为，不做额外补救——补救会让对照组失真。
-            if self._check_continue() is not None:
-                return self._partial(
-                    task,
-                    self._check_continue() or StopReason.MAX_STEPS,
-                    answers,
-                    detail=f"最后一步失败（{record.code or record.status}）且预算耗尽",
-                )
+                # ReAct 没有计划可重规划，失败只能"再试一次"。**这正是它的缺陷**：
+                # 试到预算耗尽为止，而耗尽的原因是同一个错误被重复了 8 次。
+                # 这里如实保留这个行为，不做额外补救——补救会让对照组失真。
+                if self._check_continue() is not None:
+                    step_span.attributes[A_FINISH_REASON] = "max_steps"
+                    return self._partial(
+                        task,
+                        self._check_continue() or StopReason.MAX_STEPS,
+                        answers,
+                        detail=f"最后一步失败（{record.code or record.status}）且预算耗尽",
+                    )
 
     def _partial(
         self,

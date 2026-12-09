@@ -111,8 +111,10 @@ atexit flush，在 pytest 里很难收干净（`PytestUnraisableExceptionWarning
 
 - `RequestLog` 增加 `prompt_versions`（由 `bind_observability()` 在 `create_app` 注册）——加的是**结构化日志字段**，没有动决策 1 约定不改的 `Span` 字段表。
 - 新增 `prompts/` 内容寻址资产与 `PROMPT_PINS` 秒级回滚；`run_eval` 的 snapshot 记 prompt 指纹；`prompts/LINEAGE.md` 记血缘与回滚点。
-- 「未做」表仍成立：采样率、异常/失败 100% 保留、保留期尚未接进 exporter（属 P3）；OTel 兼容层仍不做，目标态架构与引入检查单见 `desgin/OpenTelemetry.md`。
-- 四级 Span 语义是目标态命名，当前实现名仍是 `llm.call`（采集时序见 `desgin/Observability & Eval.md` §3.1）。
+- 「未做」表**部分被取代**：采样率、异常/失败 100% 保留已由 `exporters/pipeline.py::TracePipeline` 在进程内落地（`trace_sample_ratio` 接线、按 trace 尾部采样）；session / user / tenant 维度已由 `server/middleware.py` 从请求头注入。**保留期、Collector 侧脱敏与 OTel 兼容层仍未做**，目标态架构与引入检查单见 `desgin/OpenTelemetry.md`。
+- 四级 Span 语义**已成为当前实现名**（`agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}`），`llm.call` 退为历史名；采集时序见 `desgin/Observability & Eval.md` §3.1，唯一口径表见 `semantics.py`。
+- **决策 1 的「Span 字段一个字不改」条款被 `adr-w13-runtime-observability-01.md` 决策 1 取代**：`Span` 增加 `kind` / `events` / `sampled` 字段与 `add_event()`，原因是上位文档 §3.1 四级语义与 §3.2 Span Events 必须落地。决策 2（缺 key 降级）、3（失败自禁用）、4（默认不采正文）、5（不引 SDK）继续有效，一字未改。
+- 本文字段映射表与 review 清单里的 `llm.call` / `request` 是**当时的名字**，按 L3 规则保留，不再代表当前实现；真机验证项应改看 `gen_ai.chat`。
 
 ---
 

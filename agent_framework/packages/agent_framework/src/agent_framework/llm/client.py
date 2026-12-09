@@ -35,6 +35,18 @@ from ..observability import (
     emit,
     emit_candidate_failure,
 )
+from ..semantics import (
+    EVENT_FIRST_TOKEN,
+    GEN_AI_CHAT,
+    GEN_AI_REQUEST_MODEL,
+    GEN_AI_RESPONSE_FINISH,
+    GEN_AI_SYSTEM,
+    GEN_AI_USAGE_INPUT,
+    GEN_AI_USAGE_OUTPUT,
+    LANGFUSE_OBSERVATION_INPUT,
+    LANGFUSE_OBSERVATION_OUTPUT,
+    SpanKind,
+)
 from ..tracing import Span, span
 from .base import Capability, LLMClient
 from .errors import (
@@ -209,13 +221,19 @@ class LLMGateway:
             for attempt in range(1, self._settings.max_attempts + 1):
                 # span 只包「一次真实 HTTP」，不是包整个 chat()：
                 # 重试 3 次就该有 3 个 span，trace 里才看得出是第几次才通。
+                # W13：四级语义的 generation 层（§3.1 L3）；属性名只从 semantics 取。
+                # `langfuse.observation.input` 默认由 exporter 哈希，不落正文（C7）。
                 async with span(
-                        "llm.call",
-                        task=call.task,
-                        alias=alias,
-                        provider=adapter.name,
-                        attempt=attempt,
-                        stream=False,
+                    GEN_AI_CHAT,
+                    kind=SpanKind.GENERATION,
+                    task=call.task,
+                    attempt=attempt,
+                    stream=False,
+                    attributes={
+                        GEN_AI_SYSTEM: adapter.name,
+                        GEN_AI_REQUEST_MODEL: alias,
+                        LANGFUSE_OBSERVATION_INPUT: str(call.messages),
+                    },
                 ) as current_span:
                     try:
                         # adapter.chat 只做协议翻译（OpenAI/Anthropic/Qwen 各家格式 → LLMResponse）
@@ -266,13 +284,14 @@ class LLMGateway:
 
                     # 先把这次调用的运营指标挂到 span 上（token/成本/延迟/finish_reason/第几次重试）
                     current_span.attributes.update({
-                        "prompt_tokens": response.usage.input_tokens,
-                        "completion_tokens": response.usage.output_tokens,
+                        GEN_AI_USAGE_INPUT: response.usage.input_tokens,
+                        GEN_AI_USAGE_OUTPUT: response.usage.output_tokens,
                         "cost": cost,
                         "currency": model.pricing.currency,
                         "latency_ms": round(latency_ms, 3),
-                        "finish_reason": str(response.finish_reason),
+                        GEN_AI_RESPONSE_FINISH: str(response.finish_reason),
                         "retry_count": attempt - 1,
+                        LANGFUSE_OBSERVATION_OUTPUT: str(response.message.content),
                     })
 
                     # 每个请求恰好一条结构化 JSON 日志（字段固定，W11 看板直接读它）
@@ -356,14 +375,20 @@ class LLMGateway:
                 # `async with` 里 yield 是合法的：span 的生命周期跟着迭代方走，
                 # 消费方半途关闭流时 `__aexit__` 仍会导出（否则失败流在 trace 里会消失）。
                 async with span(
-                    "llm.call",
+                    GEN_AI_CHAT,
+                    kind=SpanKind.GENERATION,
                     task=call.task,
-                    alias=alias,
-                    provider=adapter.name,
                     attempt=attempt,
                     stream=True,
+                    attributes={
+                        GEN_AI_SYSTEM: adapter.name,
+                        GEN_AI_REQUEST_MODEL: alias,
+                        LANGFUSE_OBSERVATION_INPUT: str(call.messages),
+                    },
                 ) as current_span:
                     started = self._clock()
+                    output_parts: list[str] = []
+                    output_chars = 0
                     agen = cast(
                         AsyncGenerator[StreamEvent, None],
                         adapter.stream(
@@ -397,6 +422,22 @@ class LLMGateway:
                                     and event.type in _FIRST_TOKEN_EVENTS
                                 ):
                                     first_token_ms = (self._clock() - started) * 1000
+                                    # §3.2：首 token 是事件，不是属性。它让"模型首字慢"
+                                    # 与"输出内容过长"在 trace 里能分开看。
+                                    current_span.add_event(
+                                        EVENT_FIRST_TOKEN,
+                                        latency_ms=round(first_token_ms, 3),
+                                    )
+
+                                # 输出只留一个有界副本：默认 exporter 会指纹化它，
+                                # 显式授权 capture_content=True 时才上报全文。
+                                if (
+                                    event.type is StreamEventType.TEXT_DELTA
+                                    and event.text_delta
+                                    and output_chars < 20_000
+                                ):
+                                    output_parts.append(event.text_delta)
+                                    output_chars += len(event.text_delta)
 
                                 if event.usage is not None:
                                     usage = event.usage
@@ -431,14 +472,15 @@ class LLMGateway:
                         current_span.attributes.update(
                             {
                                 "first_token_ms": rounded_first,
-                                "prompt_tokens": final_usage.input_tokens,
-                                "completion_tokens": final_usage.output_tokens,
+                                GEN_AI_USAGE_INPUT: final_usage.input_tokens,
+                                GEN_AI_USAGE_OUTPUT: final_usage.output_tokens,
                                 "cost": cost,
                                 "currency": model.pricing.currency,
                                 "latency_ms": round(latency_ms, 3),
-                                "finish_reason": str(finish_reason),
+                                GEN_AI_RESPONSE_FINISH: str(finish_reason),
                                 "retry_count": attempt - 1,
                                 "usage_estimated": final_usage.estimated,
+                                LANGFUSE_OBSERVATION_OUTPUT: "".join(output_parts),
                             }
                         )
 

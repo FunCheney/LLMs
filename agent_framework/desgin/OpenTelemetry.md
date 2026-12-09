@@ -4,6 +4,7 @@
 > **当前代码事实**：以 `docs/notes/w3-w4-call-chains.md` 为唯一入口；本文第 0 节是「目标态 vs 现状」的映射，不是实现说明。
 > **状态：目标态设计，不是当前实现。**
 > 当前项目**不引入 OpenTelemetry**。`tracing.py` 与 `exporters/langfuse.py` 已经写明取舍：现阶段只需要回答“一条请求能不能追到内部每一次 LLM 调用”，OTel 的 sampler / batch processor / 跨进程传播属于为还未出现的问题付复杂度。
+> **但本文 §3.1 的四级 Span 命名与语义属性已经落地**（ADR-W13-01）：它属于上位文档 §3.1 的运行时观测，用轻量 `Span` + `TracePipeline` 实现，不依赖 OTel SDK。本文其余部分（Collector 治理、W3C 传播、spanmetrics、Langfuse OTLP 入口）仍是目标态。
 > 本文保留这套目标态设计，用来回答两个问题：**如果要上 OTel + Langfuse，目标长什么样**；**什么条件下才值得上**。
 > 当前阶段的落地路线见同目录的 `eval-evolution-design.md`（P0 版本可复现 → P1 样本闭环 → P2 Judge 可信度 → P3 在线质量与自动回归）。
 
@@ -15,15 +16,15 @@
 
 | 本文目标态 | 项目当前对应 | 状态 |
 |---|---|---|
-| 四级 Span 树（`agent.run` / `agent.step` / `gen_ai.chat` / `tool.execute`） | `tracing.py` 的 `Span` + `observability.py` 的 `trace_id` / `span_id` contextvar；`RequestLog` 统一记一次请求 | **部分**：ID 与导出协议已在，四级语义未标准化 |
-| Collector 脱敏 / 尾部采样 / 大载荷卸载 | `LangfuseExporter` 默认把正文替换成 `{len, sha256[:8]}`，缺 key 降级为 Noop | **部分**：默认不收正文已有，采样率/保留期/大载荷卸载未做 |
+| 四级 Span 树（`agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}`） | `semantics.py` 唯一口径表 + `tracing.py` 的 `Span` / `SpanEvent` + `server/middleware.py`（root）+ `planner/`（step）+ `llm/client.py`（generation）+ `skills/executor.py`（tool） | **已落地**：四级语义、Span Events、root 聚合均在轻量 Span 上实现；OTel SDK / Collector 未引入 |
+| Collector 脱敏 / 尾部采样 / 大载荷卸载 | `LangfuseExporter` 默认把正文替换成 `{len, sha256[:8]}`，缺 key 降级为 Noop；`exporters/pipeline.py` 做按 trace 的尾部采样与有界队列批量 | **部分**：进程内采样与非阻塞批量已落地；Collector 侧脱敏、保留期、大载荷卸载未做 |
 | W3C `traceparent` 跨服务串联 | 无；当前以单机 + 离线回放为主 | **未做**：出现跨进程排障需求再评审 |
 | Span-to-Metrics 派生 | `ops/slo.py` 直接从 `RequestLog` 算可用性 / 首 token p95 / 单任务成本 | **已有替代**：不重复埋一套指标 |
-| 版本随 Trace 记录 | `RequestLog.prompt_versions`（W12）+ baseline 的模型 alias 快照 | **部分**：数据集/Judge/工具版本未进统一 run manifest |
+| 版本随 Trace 记录 | `RequestLog.prompt_versions`（W12）+ run manifest 的 dataset@version+sha256 / model alias / prompt_versions / judge rubric digest / 工具 schema digest / commit / 配置指纹 | **已落地**：六类版本进 manifest；不含时间戳以保证可复现 |
 | Trace-to-Dataset 回流 | `evals/golden/golden_v1.jsonl` 54 条静态集 | **未接通**：样本没有 `source_trace_id`，日常回归集与验收集未隔离（见评测方案 P1） |
 | 反馈 / Judge / 回归闭环 | `llm_judge.py` + `judge_agreement.py` + `regression_gate.py` | **部分**：有系数与门禁，缺校准集冻结、TPR/TNR、回归四分判定（见评测方案 P2/P3） |
 
-**结论**：下面这套方案描述的是目标态，不是已经存在的能力。当前工作优先把评测闭环接通；OTel 的引入条件见文末第 10 节。
+**结论**：下面这套方案描述的是目标态，不是已经存在的能力。当前工作优先把评测闭环接通；OTel 的引入条件见文末第 10 节。运行时观测（四级树 / Events / 采样 / 批量）已在轻量 Span 上补齐，**不等于**检查单触发；检查单第 5 条（评测闭环 P0–P2）仍未满足，P1/P2 前不引入 OTel。
 
 ## 1. 设计目标与核心原则
 
@@ -111,15 +112,15 @@
 
 ### 6.1 接入点
 
-1. **SDK 适配层**：底座内部只依赖抽象 Tracer / Span 契约，OTel SDK 适配器负责把 Span 转成 OTLP；Langfuse 侧通过 `langfuse.observation.*` / `langfuse.trace.metadata.*` 属性承接 AI 语义（见 3.1 节）。换后端只换适配器，上层埋点不动。
+1. **SDK 适配层**：底座内部只依赖抽象 Tracer / Span 契约，OTel SDK 适配器负责把 Span 转成 OTLP；Langfuse 侧通过 `langfuse.observation.*` / `langfuse.trace.metadata.*` 属性承接 AI 语义（见 3.1 节）。换后端只换适配器，上层埋点不动。**当前状态**：抽象契约（`tracing.py` 的 `TraceExporter` / `Span`）与语义属性（`semantics.py` → `exporters/langfuse.py`）已就位，OTel SDK 适配器尚未实现；接 OTel 时只需新增一个适配器，`span()` 调用点不改。
 2. **Collector 出口（数据入口）**：Collector 以 OTLP/HTTP（Basic Auth）指向 Langfuse 的 OTLP 端点；脱敏、尾部采样、大载荷卸载全部在 Collector 完成，Langfuse 收到的已是治理后数据，不在 Langfuse 侧重复配一遍。
 3. **评测侧入口（回流）**：`langfuse.observation.input` / `output` 是回归评测的取数来源；Dataset、Score 与 `needs_review` 标签是回流入口（见第 8 节）。判分仍以本地 `run_eval` / `regression_gate` / `llm_judge` 为准。
 
 ### 6.2 配置面
 
 - **连接与鉴权**：Langfuse endpoint、public / secret key 从环境变量注入，不写进代码或配置库；OTLP 走 Basic Auth。缺 key 时沿用现有降级策略（Noop exporter），不影响主链路。
-- **采样与保留**：异常 / 慢请求 100% 保留、正常请求 10% ~ 20%，在 Collector 配置；保留期按租户分级。当前 `LangfuseExporter` 默认不收正文（`capture_content=False`，正文只留长度与哈希）、也不采样；切换时需重新确认口径，与上位文档 R2 一致。
-- **内容采集**：`capture_content` 开关（按租户或全局）决定是否把 Prompt / 工具出参原文送到 `langfuse.observation.input` / `output`；关闭时只留长度与哈希，与现有正文不落盘的默认策略一致。
+- **采样与保留**：异常 / 慢请求 100% 保留、正常请求 10% ~ 20%，Collector 侧配置；保留期按租户分级。**当前进程内已落地轻量版**（`exporters/pipeline.py`）：按整条 trace 尾部采样，`trace_sample_ratio` 来自 `Settings`，错误 / 超慢请求全保留，其余用 `sha256(trace_id)` 确定性抽样，整棵树同进同出。切换 Collector 时需重新确认口径，与上位文档 R2 一致。
+- **内容采集**：`capture_content` 开关（按租户或全局）决定是否把 Prompt / 工具出参原文送到 `langfuse.observation.input` / `output`；关闭时只留长度与哈希，与现有正文不落盘的默认策略一致。当前由 `Settings.langfuse_capture_content`（默认 `False`）驱动 `build_exporter()`，`input` / `output` / `arguments` 已并入 `_sanitize()` 脱敏名单。
 - **属性映射**：3.1 节的属性表是唯一口径；新增字段先补表再改埋点，避免多服务各写一套 `langfuse.*`。
 - **数据集划分**：Golden Dataset 按业务线分组，日常回归集与验收集隔离，样本带 `source_trace_id`（见 `eval-evolution-design.md` P1）。
 
@@ -180,3 +181,5 @@ Agent 埋点 → OTel SDK（contextvars 维持四级树）
 5. **评测闭环 P0–P2 已完成**：样本有血缘、Judge 已校准、回归能四分判定。未完成前先做 `eval-evolution-design.md`；OTel 只会让不可信的分数更快地进入看板。
 
 引入时也**不替换**现有评测实现：`run_eval` / `regression_gate` / `llm_judge` 继续是唯一判分口径，OTel / Collector 只负责采集、治理与派生指标。
+
+> **本次范围的明确边界**（ADR-W13-01）：四级 Span 命名、语义属性、Span Events、按 trace 采样与有界队列批量导出已在轻量 Span 上落地，属于上位文档 §3.1 的运行时观测；它**没有**引入 OTel SDK / Collector / W3C `traceparent`，也不改变上面五条检查项的判定。检查单第 5 条仍需 P1（样本闭环）与 P2（Judge 可信度）完成后才成立。

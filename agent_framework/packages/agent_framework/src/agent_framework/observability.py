@@ -29,6 +29,14 @@ request_id_var: ContextVar[str] = ContextVar("request_id", default="")
 trace_id_var: ContextVar[str] = ContextVar("trace_id", default="")
 span_id_var: ContextVar[str] = ContextVar("span_id", default="")
 
+# W13：run 的主体维度与逻辑回放点。与 request_id / trace_id 分开的原因一样——
+# 它们是**分组维度**（同一会话可能跨多次请求），不是一次请求的身份。
+# 只由应用边界（server/middleware.py）写入，业务代码不各自去读 header。
+session_id_var: ContextVar[str] = ContextVar("session_id", default="")
+user_id_var: ContextVar[str] = ContextVar("user_id", default="")
+tenant_id_var: ContextVar[str] = ContextVar("tenant_id", default="")
+checkpoint_id_var: ContextVar[str] = ContextVar("checkpoint_id", default="")
+
 _LOG = logging.getLogger("agent_framework.request")
 _ROUTER_LOG = logging.getLogger("agent_framework.router")
 _CANDIDATE_LOG = logging.getLogger("agent_framework.llm.candidate")
@@ -123,6 +131,57 @@ def trace_scope(trace_id: str | None = None) -> Iterator[str]:
         yield resolved
     finally:
         trace_id_var.reset(token)
+
+
+def current_session_id() -> str:
+    return session_id_var.get()
+
+
+def current_user_id() -> str:
+    return user_id_var.get()
+
+
+def current_tenant_id() -> str:
+    return tenant_id_var.get()
+
+
+def current_checkpoint_id() -> str:
+    return checkpoint_id_var.get()
+
+
+def bind_checkpoint(checkpoint_id: str) -> None:
+    """把当前 trace 绑到一个回放点（§3.1）。
+
+    当前生产路径用 `trace_id:turn` 作逻辑 id；接 `memory/short_term.py` 的真实
+    `Checkpoint` 时换成真实 id 即可，字段口径（`state.checkpoint_id`）不变。
+    刻意**不**返回 token：这是进程级"当前回放点"，由 step span 构造时读取，
+    跟着 `run_scope` 一起复位，不提供按请求篡改的入口。
+    """
+    checkpoint_id_var.set(checkpoint_id)
+
+
+@contextmanager
+def run_scope(
+    *, session_id: str = "", user_id: str = "", tenant_id: str = ""
+) -> Iterator[None]:
+    """设置并复位本次 run 的主体维度（与 `request_scope` 同一手法）。
+
+    ASGI 的 task 会被复用，漏一次复位就会串号——表现为两条不相干的会话
+    在 Langfuse 里被归到同一个 session。这里一次性 set/reset 三个 token。
+    """
+    tokens = (
+        session_id_var.set(session_id),
+        user_id_var.set(user_id),
+        tenant_id_var.set(tenant_id),
+    )
+
+    try:
+        yield
+    finally:
+        session_id_var.reset(tokens[0])
+        user_id_var.reset(tokens[1])
+        tenant_id_var.reset(tokens[2])
+        checkpoint_id_var.set("")
 
 
 @dataclass(slots=True)

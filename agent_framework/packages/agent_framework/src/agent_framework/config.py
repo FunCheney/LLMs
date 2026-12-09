@@ -284,7 +284,15 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
+    # W13：正文默认不上报（ADR-W3-02 决策 4）。打开它等于把用户输入送到第三方，
+    # 必须在部署配置里单独开关 + 合规审批，不能跟着"打开观测"一起打开。
+    langfuse_capture_content: bool = False
+    # 正常请求的保留比例；错误 / 超慢请求永远 100% 保留（exporters/pipeline.py）。
     trace_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    # 超过这个延迟算"慢请求"，与错误一样全量保留。
+    trace_slow_threshold_ms: float = Field(default=3000.0, gt=0)
+    # 有界队列容量：写满丢最旧，绝不阻塞业务线程（R2 / C8）。
+    trace_max_queue: int = Field(default=4096, ge=1)
 
     # -- W5：检索 ---------------------------------------------------- #
     # 预算**整体一个数**，流水线按剩余时间递减。拆成三个独立超时的话，

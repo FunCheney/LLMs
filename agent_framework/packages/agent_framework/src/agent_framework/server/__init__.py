@@ -1,12 +1,14 @@
 """HTTP / SSE 传输层（W1 Day4）。
 
-- app.py           FastAPI 实例、依赖注入、异常处理器
-- sse.py           StreamEvent -> SSE 帧编码
-- routes_chat.py   POST /v1/chat（stream=true/false）
-- routes_task.py   长任务端点
-- auth.py          API Key 鉴权（默认关闭 = 只跑本地）
-- errors.py        异常 → HTTP 响应体的唯一投影处
-- middleware.py    请求 ID 贯穿
+- app.py            FastAPI 实例、依赖注入、异常处理器
+- sse.py            StreamEvent -> SSE 帧编码
+- routes_chat.py    POST /v1/chat（stream=true/false）
+- routes_task.py    长任务端点
+- routes_agent.py   POST /v1/agent/run（W13 agent loop 入口）
+- agent_runtime.py  AgentRuntime 装配（W9 planner 接进 HTTP）
+- auth.py           API Key 鉴权（默认关闭 = 只跑本地）
+- errors.py         异常 → HTTP 响应体的唯一投影处
+- middleware.py     请求 ID 贯穿 + `agent.run` root span（W13）
 
 禁止：拼 prompt、直连厂商 HTTP、业务分支。
 
@@ -20,8 +22,20 @@ W12 D2 把那个副作用改成了 PEP 562 惰性属性（`app.py` 的 `__getatt
 `import` 不再构造任何东西。于是 `create_app` 可以正常导出，
 而 `app`（那个全局单例）仍然只在 `uvicorn ...:app` 或显式 `from ... import app`
 时才被建出来——想装配自己的服务的调用方，不必先生成一份用不上的。
+
+## W13 补的三个导出
+
+`build_agent_runtime` / `router` / `AgentRuntime` 是产品侧 `create_app()` 装配
+agent loop 时真实用到的符号。公共 API 审计（`evals/scripts/w12/api_audit.py`）
+要求「产品在用的符号能从子包浅路径导入」，所以这里显式 re-export，
+而不是让产品穿到 `server.routes_agent` / `server.agent_runtime` 里拿。
+
+`router` 名字虽短，但它是 `routes_agent` 那个 `APIRouter` 实例的**原名**；
+产品侧写 `from agent_framework.server import router as agent_router`，
+一处 alias 就把「哪个 router」说清楚了。
 """
 
+from .agent_runtime import AgentRuntime, build_agent_runtime
 from .app import create_app
 from .auth import (
     AUTH_INVALID,
@@ -33,16 +47,20 @@ from .auth import (
 )
 from .errors import error_body, install_error_handlers
 from .middleware import RequestIDMiddleware
+from .routes_agent import router
 
 __all__ = [
     "APIKeyAuth",
     "AUTH_INVALID",
     "AUTH_REQUIRED",
+    "AgentRuntime",
     "AuthError",
     "RequestIDMiddleware",
+    "build_agent_runtime",
     "create_app",
     "error_body",
     "install_api_key_auth",
     "install_error_handlers",
     "parse_api_keys",
+    "router",
 ]

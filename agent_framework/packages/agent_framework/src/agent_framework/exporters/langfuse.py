@@ -17,6 +17,11 @@
 ---------
 W3 只需要"一次任务在平台上可回放"。引 OTel 要连带 sampler / batch processor /
 跨进程传播，属于为还没出现的问题付复杂度（与 W2 的判断一致）。
+
+W13 追加（不改变上面四条约束）：按 `semantics.py` 把 `kind` 映射成
+`langfuse.observation.type`、把 Span Events 写进 metadata、root 由
+`parent_span_id is None` 认、`capture_content` 由 `Settings` 驱动。
+换 OTel 适配器时这些映射仍是唯一口径，上层埋点不动。
 """
 
 from __future__ import annotations
@@ -30,6 +35,15 @@ from typing import Any
 import httpx
 
 from ..config import Settings
+from ..semantics import (
+    A_SESSION_ID,
+    A_TENANT_ID,
+    A_USER_ID,
+    LANGFUSE_OBSERVATION_INPUT,
+    LANGFUSE_OBSERVATION_OUTPUT,
+    LANGFUSE_OBSERVATION_TYPE,
+    OBSERVATION_TYPE,
+)
 from ..tracing import NoopExporter, Span, TraceExporter
 
 __all__ = ["LangfuseExporter", "build_exporter"]
@@ -38,6 +52,26 @@ _LOG = logging.getLogger("agent_framework.trace.langfuse")
 
 # 看起来像"内容"的键。命中即替换为长度 + 哈希。
 _CONTENT_KEYS = ("content", "prompt", "completion", "text", "messages", "answer")
+
+# W13：AI 语义里的 input/output/arguments 也是正文，默认同样只留指纹（C7）。
+# 用精确键而不是子串：否则 `langfuse.observation.type` 这种语义标签会被误哈希。
+_EXTRA_CONTENT_KEYS = frozenset(
+    {
+        LANGFUSE_OBSERVATION_INPUT,
+        LANGFUSE_OBSERVATION_OUTPUT,
+        "arguments",
+        "reasoning",
+        "tool_calls",
+    }
+)
+
+# root span 上由 TracePipeline 聚合的 run 级字段，随 trace 一起进 metadata。
+_RUN_AGGREGATE_KEYS = (
+    "agent.finish_reason",
+    "agent.total_cost",
+    "agent.total_tokens",
+    "agent.total_steps",
+)
 
 # 字符串值超过这个长度也做哈希：防止有人把整段 prompt 塞进一个自定义 attribute。
 _MAX_ATTR_STRLEN = 200
@@ -148,7 +182,21 @@ class LangfuseExporter:
         batch: list[dict[str, Any]] = []
 
         for trace_id, items in grouped.items():
-            root = min(items, key=lambda span: span.started_at)
+            # W13：root 由 `parent_span_id is None` 认，不再靠"最早开始的 span"。
+            # 并发子任务里最早开始的不一定是根，猜错会把 trace.name 写成子节点。
+            root = next(
+                (item for item in items if item.parent_span_id is None),
+                min(items, key=lambda span: span.started_at),
+            )
+            trace_metadata: dict[str, Any] = {"spans": len(items)}
+            for key in (A_SESSION_ID, A_USER_ID, A_TENANT_ID):
+                if key in root.attributes:
+                    trace_metadata[key] = root.attributes[key]
+            # run 级聚合（§3.1）也放 trace metadata，便于按成本/步数过滤。
+            for key in _RUN_AGGREGATE_KEYS:
+                if key in root.attributes:
+                    trace_metadata[key] = root.attributes[key]
+
             batch.append(
                 {
                     "type": "trace-create",
@@ -158,34 +206,58 @@ class LangfuseExporter:
                         "id": trace_id,
                         "name": root.name,
                         "timestamp": _iso(root.started_at),
-                        "metadata": {"spans": len(items)},
+                        "metadata": trace_metadata,
                     },
                 }
             )
 
             for item in items:
+                metadata = _sanitize(item.attributes, capture=self._capture_content)
+                # §3.1：observation 语义类型与 Span Events 都从唯一口径表映射。
+                metadata[LANGFUSE_OBSERVATION_TYPE] = OBSERVATION_TYPE.get(
+                    item.kind, "span"
+                )
+                if item.events:
+                    metadata["span.events"] = [
+                        {
+                            "name": event.name,
+                            "timestamp": _iso(event.timestamp),
+                            "attributes": _sanitize(
+                                event.attributes, capture=self._capture_content
+                            ),
+                        }
+                        for event in item.events
+                    ]
+
+                body: dict[str, Any] = {
+                    "id": item.span_id,
+                    "traceId": trace_id,
+                    "parentObservationId": item.parent_span_id,
+                    "name": item.name,
+                    "startTime": _iso(item.started_at),
+                    "endTime": _iso(
+                        datetime.fromtimestamp(
+                            item.started_at + item.latency_ms / 1000, UTC
+                        )
+                    ),
+                    "level": "ERROR" if item.status == "error" else "DEFAULT",
+                    "statusMessage": item.error_code,
+                    "metadata": metadata,
+                }
+                # 只有显式授权（capture_content=True）才把正文放到 Langfuse 的
+                # input/output 字段；关闭时它们只以指纹形态留在 metadata 里。
+                if self._capture_content:
+                    if LANGFUSE_OBSERVATION_INPUT in item.attributes:
+                        body["input"] = item.attributes[LANGFUSE_OBSERVATION_INPUT]
+                    if LANGFUSE_OBSERVATION_OUTPUT in item.attributes:
+                        body["output"] = item.attributes[LANGFUSE_OBSERVATION_OUTPUT]
+
                 batch.append(
                     {
                         "type": "span-create",
                         "id": f"{item.span_id}-create",
                         "timestamp": _iso(datetime.now(UTC)),
-                        "body": {
-                            "id": item.span_id,
-                            "traceId": trace_id,
-                            "parentObservationId": item.parent_span_id,
-                            "name": item.name,
-                            "startTime": _iso(item.started_at),
-                            "endTime": _iso(
-                                datetime.fromtimestamp(
-                                    item.started_at + item.latency_ms / 1000, UTC
-                                )
-                            ),
-                            "level": "ERROR" if item.status == "error" else "DEFAULT",
-                            "statusMessage": item.error_code,
-                            "metadata": _sanitize(
-                                item.attributes, capture=self._capture_content
-                            ),
-                        },
+                        "body": body,
                     }
                 )
 
@@ -206,15 +278,16 @@ def _sanitize(attributes: dict[str, Any], *, capture: bool) -> dict[str, Any]:
 
     for key, value in attributes.items():
         lowered = key.lower()
+        is_content = lowered in _EXTRA_CONTENT_KEYS or any(
+            marker in lowered for marker in _CONTENT_KEYS
+        )
 
         if isinstance(value, str):
-            if any(marker in lowered for marker in _CONTENT_KEYS) or len(value) > _MAX_ATTR_STRLEN:
+            if is_content or len(value) > _MAX_ATTR_STRLEN:
                 clean[key] = _fingerprint(value)
             else:
                 clean[key] = value
-        elif isinstance(value, list | dict) and any(
-            marker in lowered for marker in _CONTENT_KEYS
-        ):
+        elif isinstance(value, list | dict) and is_content:
             clean[key] = _fingerprint(str(value))
         else:
             clean[key] = value
@@ -261,6 +334,11 @@ def build_exporter(settings: Settings | None = None, **kwargs: Any) -> TraceExpo
         _LOG.info("langfuse keys missing → NoopExporter（离线档与 CI 的正常路径）")
 
         return NoopExporter()
+
+    # W13：默认口径由 `Settings.langfuse_capture_content` 决定（默认 False）。
+    # 测试可显式传 `capture_content=True` 覆盖，但生产路径只有一个开关。
+    if "capture_content" not in kwargs:
+        kwargs["capture_content"] = bool(resolved.langfuse_capture_content)
 
     return LangfuseExporter(
         host=resolved.langfuse_host,

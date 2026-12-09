@@ -27,6 +27,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
 from ..planner.base import (
     STATUS_ABORTED,
     STATUS_COMPLETED,
@@ -39,7 +40,15 @@ from ..planner.base import (
     TaskResult,
 )
 from ..planner.controls import StopReason, matrix
+from ..semantics import (
+    A_CHECKPOINT_ID,
+    A_FINISH_REASON,
+    A_STEP_INDEX,
+    SpanKind,
+    step_name,
+)
 from ..skills.executor import SkillExecutor
+from ..tracing import span
 from .handoff import Handoff, HandoffLedger, LoopDetected
 from .roles import (
     ROLE_RESEARCHER,
@@ -206,48 +215,61 @@ class Supervisor:
                 stop, detail = StopReason.PLAN_LOOP, str(exc)
                 break
             self._trace.rounds += 1
-
-            # 提交前先记版本：`act` 是 await，期间可能有别的角色写了状态。
-            snapshot = state.version
-            result: RoleResult = await role.act(
-                task, state, budget_left=handoff.budget_left_tokens
-            )
-            # 角色申报的成本（推理 + 检索）进总账。`StepRecord.tokens` 是
-            # 工具**输出**的估算，那不是我们付的钱，只留在轨迹里给评测用。
-            self._trace.tokens += result.tokens
-
-            pending = await self._execute(result, role_name=role_name)
-            conflict = self._commit(state, role_name, result, expected=snapshot)
-            if conflict is not None:
-                stop = StopReason.ERROR
-                detail = conflict
-                break
-
-            if pending is not None:
-                return self._finish(
-                    state=state,
-                    ledger=ledger,
-                    status=STATUS_PENDING,
-                    reason=StopReason.COMPLETED,
-                    detail=pending,
-                    started=started,
+            bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.rounds}")
+            async with span(
+                step_name(self._trace.rounds),
+                kind=SpanKind.AGENT,
+                attributes={
+                    A_STEP_INDEX: self._trace.rounds,
+                    A_CHECKPOINT_ID: current_checkpoint_id(),
+                    A_FINISH_REASON: "completed",
+                    "agent.name": role_name,
+                },
+            ) as step_span:
+                # 提交前先记版本：`act` 是 await，期间可能有别的角色写了状态。
+                snapshot = state.version
+                result: RoleResult = await role.act(
+                    task, state, budget_left=handoff.budget_left_tokens
                 )
+                # 角色申报的成本（推理 + 检索）进总账。`StepRecord.tokens` 是
+                # 工具**输出**的估算，那不是我们付的钱，只留在轨迹里给评测用。
+                self._trace.tokens += result.tokens
 
-            if role_name == ROLE_VALIDATOR and not result.needs_fix:
-                validated = True
+                pending = await self._execute(result, role_name=role_name)
+                conflict = self._commit(state, role_name, result, expected=snapshot)
+                if conflict is not None:
+                    step_span.attributes[A_FINISH_REASON] = "error"
+                    stop = StopReason.ERROR
+                    detail = conflict
+                    break
 
-            produced = bool(result.actions or result.findings or result.asked)
-            if not produced and role_name == last_role:
-                # **同一个角色被连着派两次，两次都空手**：第三次必然还是空手。
-                # 判据必须是"连着两次"而不是"这次空手"——validator 判
-                # `needs_fix` 时同样不产出任何东西，而它下一棒该交给 researcher。
-                stop = StopReason.NO_PROGRESS
-                detail = (
-                    f"{role_name} 连续两轮没有产出（动作/发现/子问题都没有）：{result.note}"
-                )
-                break
-            last_role = role_name
-            continue_role = role_name if result.can_continue else ""
+                if pending is not None:
+                    step_span.attributes[A_FINISH_REASON] = "interrupted"
+                    return self._finish(
+                        state=state,
+                        ledger=ledger,
+                        status=STATUS_PENDING,
+                        reason=StopReason.COMPLETED,
+                        detail=pending,
+                        started=started,
+                    )
+
+                if role_name == ROLE_VALIDATOR and not result.needs_fix:
+                    validated = True
+
+                produced = bool(result.actions or result.findings or result.asked)
+                if not produced and role_name == last_role:
+                    # **同一个角色被连着派两次，两次都空手**：第三次必然还是空手。
+                    # 判据必须是"连着两次"而不是"这次空手"——validator 判
+                    # `needs_fix` 时同样不产出任何东西，而它下一棒该交给 researcher。
+                    step_span.attributes[A_FINISH_REASON] = "interrupted"
+                    stop = StopReason.NO_PROGRESS
+                    detail = (
+                        f"{role_name} 连续两轮没有产出（动作/发现/子问题都没有）：{result.note}"
+                    )
+                    break
+                last_role = role_name
+                continue_role = role_name if result.can_continue else ""
 
         status = STATUS_COMPLETED if stop is None else STATUS_ABORTED
         if stop is not None and state.findings:

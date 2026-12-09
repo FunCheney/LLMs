@@ -50,6 +50,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from ..semantics import EVENT_APPROVAL, EVENT_GUARDRAIL
+from ..tracing import add_event
 from .behavior import (
     EVENT_APPROVAL_PENDING,
     EVENT_BUDGET_SPENT,
@@ -291,6 +293,13 @@ class GuardrailPipeline:
             return None
 
         alerts.extend(self._observe(EVENT_DANGEROUS_CALL, scope=scope))
+        # §3.2：HITL 挂起与审批恢复是时间点，记成 event 而不是 attribute。
+        add_event(
+            EVENT_APPROVAL,
+            action="approved",
+            request_id=request.id,
+            by=request.decided_by,
+        )
         self._note(
             step_into,
             GuardStep(
@@ -350,6 +359,10 @@ class GuardrailPipeline:
 
     def _fail(self, exc: Exception, steps: list[GuardStep]) -> Exception:
         """把已走过的 steps 挂到异常上。调用方 `except` 之后能直接读。"""
-
+        add_event(
+            EVENT_GUARDRAIL,
+            policy=str(getattr(exc, "code", "") or type(exc).__name__),
+            stage=steps[-1].stage if steps else "",
+        )
         cast(Any, exc).guard_steps = tuple(steps)
         return exc

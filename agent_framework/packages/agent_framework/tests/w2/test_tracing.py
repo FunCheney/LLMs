@@ -5,6 +5,11 @@
 2. 嵌套 span 共享 trace、parent 关系正确；
 3. contextvar 在并发请求之间不串；
 4. `RequestLog` 自动带上 trace_id/span_id（读日志的人不用猜）。
+
+W13：Span 名统一取 `semantics.py` 的四级命名（原先散落的 `llm.call` / `request`
+是历史名，只留在 `LEGACY_NAMES` 里给旧报告读）。这里测的仍是 `span()` 机制
+本身，但名字与线上埋点一致，避免断言把旧口径固化下来。
+`background.job` / `outer` 是纯机制用例的任意名，不属于产品四级树，保留。
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from agent_framework.observability import (
     get_request_logger,
     trace_scope,
 )
+from agent_framework.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
 from agent_framework.tracing import (
     InMemoryExporter,
     Span,
@@ -45,14 +51,17 @@ def exporter() -> Iterator[InMemoryExporter]:
 
 async def test_span_exports_on_success(exporter: InMemoryExporter) -> None:
     with trace_scope("trace_ok"):
-        async with span("llm.call", alias="qwen3.8-flash", attempt=1) as item:
+        async with span(
+            GEN_AI_CHAT, kind=SpanKind.GENERATION, alias="qwen3.8-flash", attempt=1
+        ) as item:
             item.attributes["first_token_ms"] = 123.4
 
     assert len(exporter.spans) == 1
 
     recorded = exporter.spans[0]
     assert recorded.trace_id == "trace_ok"
-    assert recorded.name == "llm.call"
+    assert recorded.name == GEN_AI_CHAT
+    assert recorded.kind == SpanKind.GENERATION
     assert recorded.status == "ok"
     assert recorded.attributes["alias"] == "qwen3.8-flash"
     assert recorded.attributes["first_token_ms"] == 123.4
@@ -61,7 +70,7 @@ async def test_span_exports_on_success(exporter: InMemoryExporter) -> None:
 
 async def test_span_exports_on_failure(exporter: InMemoryExporter) -> None:
     with pytest.raises(RuntimeError), trace_scope("trace_err"):
-        async with span("llm.call", alias="qwen3.8-flash"):
+        async with span(GEN_AI_CHAT, kind=SpanKind.GENERATION, alias="qwen3.8-flash"):
             raise RuntimeError("upstream boom")
 
     assert len(exporter.spans) == 1
@@ -73,11 +82,13 @@ async def test_span_exports_on_failure(exporter: InMemoryExporter) -> None:
 
 async def test_nested_spans_share_trace_and_parent(exporter: InMemoryExporter) -> None:
     with trace_scope("trace_tree"):
-        async with span("request") as outer, span("llm.call") as inner:
+        async with span(AGENT_RUN, kind=SpanKind.AGENT) as outer, span(
+            GEN_AI_CHAT, kind=SpanKind.GENERATION
+        ) as inner:
             assert inner.trace_id == outer.trace_id
             assert inner.parent_span_id == outer.span_id
 
-    assert [item.name for item in exporter.spans] == ["llm.call", "request"]
+    assert [item.name for item in exporter.spans] == [GEN_AI_CHAT, AGENT_RUN]
     assert exporter.spans[1].parent_span_id is None
 
 
@@ -96,7 +107,7 @@ async def test_contextvars_are_isolated_between_tasks(
     async def work(name: str) -> str:
         with trace_scope(f"trace_{name}"):
             await asyncio.sleep(0.005)
-            async with span("llm.call"):
+            async with span(GEN_AI_CHAT, kind=SpanKind.GENERATION):
                 await asyncio.sleep(0)
                 seen = current_trace_id()
 
@@ -143,7 +154,7 @@ async def test_emit_uses_current_span(
     caplog.set_level(logging.INFO, logger="agent_framework.request")
 
     with trace_scope("trace_span"):
-        async with span("llm.call") as item:
+        async with span(GEN_AI_CHAT, kind=SpanKind.GENERATION) as item:
             emit(RequestLog(task="chat"))
 
             assert _last_payload(caplog)["span_id"] == item.span_id
@@ -157,7 +168,7 @@ async def test_exporter_failure_does_not_break_caller() -> None:
     previous = configure_exporter(Broken())
 
     try:
-        async with span("llm.call"):
+        async with span(GEN_AI_CHAT, kind=SpanKind.GENERATION):
             ok = True
 
         assert ok

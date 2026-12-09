@@ -49,6 +49,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from ..semantics import EVENT_APPROVAL
+from ..tracing import add_event
+
 __all__ = [
     "APPROVED",
     "EXPIRED",
@@ -357,6 +360,13 @@ class ApprovalGate:
             note=note,
         )
         self._log.append(entry)
+        # §3.2：审批的挂起 / 批准 / 拒绝 / 过期都是 trace 上的时间点。
+        add_event(
+            EVENT_APPROVAL,
+            action=action,
+            request_id=request.id,
+            by=by,
+        )
         if self._audit_sink is not None:
             try:
                 self._audit_sink(entry)

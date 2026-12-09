@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..llm.base import LLMClient
+from ..llm.client import ChatCall, LLMGateway
 from ..llm.types import Message, MessageRole
 from .base import (
     DECISION_FINISH,
@@ -288,9 +289,13 @@ class LLMReasoner:
     "这次没规划出来"的文案，日志里也有原文可查。
     """
 
-    client: LLMClient
+    # W13：运行时走 `LLMGateway`（有 gen_ai.chat span + RequestLog + 重试/计量）；
+    # 离线脚本仍可注入裸 adapter（LLMClient），两条路共用同一个 Reasoner。
+    client: LLMClient | LLMGateway
     model_alias: str = ""
     tokens_per_call: int = 0
+    # 上一次真实调用花掉的 token，供 `Decision.tokens` 进预算账本。
+    _last_tokens: int = 0
 
     async def propose_plan(self, task: str, *, max_steps: int) -> Plan:
         raw = await self._ask(
@@ -351,11 +356,16 @@ class LLMReasoner:
             )
         raw = await self._ask(ACT_SYSTEM, body)
         if str(raw.get("action") or "") == DECISION_FINISH:
-            return Decision(kind=DECISION_FINISH, text=str(raw.get("text") or ""))
+            return Decision(
+                kind=DECISION_FINISH,
+                text=str(raw.get("text") or ""),
+                tokens=self._last_tokens or self.tokens_per_call,
+            )
         return Decision(
             kind=DECISION_TOOL,
             tool=str(raw.get("tool") or (state.step.tool if state.step else "") or ""),
             arguments=dict(raw.get("arguments") or {}),
+            tokens=self._last_tokens or self.tokens_per_call,
         )
 
     async def compose(self, state: AgentState) -> Decision:
@@ -364,15 +374,35 @@ class LLMReasoner:
             f"观察：{list(state.observations)}"
         )
         raw = await self._ask(COMPOSE_SYSTEM, body)
-        return Decision(kind=DECISION_FINISH, text=str(raw.get("text") or ""))
+        return Decision(
+            kind=DECISION_FINISH,
+            text=str(raw.get("text") or ""),
+            tokens=self._last_tokens or self.tokens_per_call,
+        )
 
     async def _ask(self, system: str, body: str) -> dict[str, Any]:
-        response = await self.client.chat(
-            [
-                Message(role=MessageRole.SYSTEM, content=system),
-                Message(role=MessageRole.USER, content=body),
-            ]
-        )
+        messages = [
+            Message(role=MessageRole.SYSTEM, content=system),
+            Message(role=MessageRole.USER, content=body),
+        ]
+
+        if isinstance(self.client, LLMGateway):
+            # 唯一的运行时路径：网关产 span、RequestLog、重试与成本，观测口径不旁路。
+            outcome = await self.client.chat(
+                ChatCall(
+                    messages=messages,
+                    task="chat",
+                    model=self.model_alias or None,
+                )
+            )
+            usage = outcome.response.usage
+            self._last_tokens = usage.input_tokens + usage.output_tokens
+            response = outcome.response
+        else:
+            # 离线 / 单测注入的裸 adapter：保持原有行为，不强迫它们实现网关协议。
+            response = await self.client.chat(messages)
+            self._last_tokens = self.tokens_per_call
+
         text = response.message.content
         if not isinstance(text, str):
             return {"text": "[模型返回了非文本内容]"}

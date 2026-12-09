@@ -25,15 +25,17 @@ from fastapi import FastAPI
 
 from agent_framework import __version__
 from agent_framework.bootstrap import build_gateway, build_limiter
-from agent_framework.exporters import build_exporter
+from agent_framework.exporters import build_pipeline
 from agent_framework.llm.client import LLMGateway
 from agent_framework.observability import configure_logging
 from agent_framework.prompts import bind_observability
 from agent_framework.queue.base import TaskQueue
 from agent_framework.queue.inmemory import InMemoryTaskQueue
 from agent_framework.resilience.concurrency import ConcurrencyLimiter
+from agent_framework.server.agent_runtime import AgentRuntime, build_agent_runtime
 from agent_framework.server.errors import install_error_handlers
 from agent_framework.server.middleware import RequestIDMiddleware
+from agent_framework.server.routes_agent import router as agent_router
 from agent_framework.server.routes_chat import router as chat_router
 from agent_framework.server.routes_task import make_task_handler
 from agent_framework.server.routes_task import router as task_router
@@ -49,6 +51,7 @@ def create_app(
     limiter: ConcurrencyLimiter | None = None,
     task_queue: TaskQueue | None = None,
     exporter: TraceExporter | None = None,
+    agent_runtime: AgentRuntime | None = None,
 ) -> FastAPI:
     # 应用边界才配日志：库本身不擅自改宿主的 logging 配置。
     configure_logging()
@@ -60,9 +63,11 @@ def create_app(
     resolved_gateway = gateway if gateway is not None else build_gateway()
     settings = resolved_gateway.settings
 
-    # 观测出口在应用边界注入（W3 D4）：缺 key 时 `build_exporter` 自己降级成 Noop，
+    # 观测出口在应用边界注入（W3 D4 / W13）：`build_pipeline` 包住真实 exporter，
+    # 负责非阻塞批量与按 trace 采样；缺 key 时内部 `build_exporter` 自己降级成 Noop，
     # 所以这里不需要 if——把"要不要上报"的判断留在 exporter 内部，只有一处真相。
-    resolved_exporter = exporter if exporter is not None else build_exporter(settings)
+    # lifespan 会调 `aclose()` 排空队列；谁建谁关。
+    resolved_exporter = exporter if exporter is not None else build_pipeline(settings)
     configure_exporter(resolved_exporter)
 
     @asynccontextmanager
@@ -95,10 +100,13 @@ def create_app(
         max_size=settings.task_queue_size,
         workers=settings.task_workers,
     )
+    # W13：让生产进程真的有 agent loop 宿主，四级树里的 step / tool 两层才不是纸面结构。
+    app.state.agent_runtime = agent_runtime or build_agent_runtime(resolved_gateway)
 
     app.add_middleware(RequestIDMiddleware)
     app.include_router(chat_router)
     app.include_router(task_router)
+    app.include_router(agent_router)
     install_error_handlers(app)
 
     @app.get("/health")

@@ -7,6 +7,10 @@
 3. **失败不冒泡**：观测后端挂了，业务请求照常（连续失败后自禁用）。
 
 全程用 `httpx.MockTransport`，不打真实网络。
+
+W13：Span 名统一取 `semantics.py` 的四级命名，`llm.call` / `request` 退为
+`LEGACY_NAMES` 里的历史名。W13 新增的语义映射（observation.type / events /
+root metadata）另见 `tests/w13/`，本文件只守 W3 定下的三条降级与隐私纪律。
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import httpx
 import pytest
 from agent_framework.config import Settings
 from agent_framework.exporters.langfuse import LangfuseExporter, build_exporter
+from agent_framework.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
 from agent_framework.tracing import NoopExporter, Span, configure_exporter, span
 from pydantic import SecretStr
 
@@ -28,7 +33,7 @@ def _span(
     trace_id: str = "trace_1",
     span_id: str = "span_1",
     parent: str | None = None,
-    name: str = "llm.call",
+    name: str = GEN_AI_CHAT,
     attributes: dict[str, Any] | None = None,
     status: str = "ok",
 ) -> Span:
@@ -160,9 +165,14 @@ async def test_payload_groups_spans_by_trace() -> None:
 
     await exporter.export(
         [
-            _span(trace_id="trace_a", span_id="span_1", name="request"),
-            _span(trace_id="trace_a", span_id="span_2", parent="span_1", name="llm.call"),
-            _span(trace_id="trace_b", span_id="span_3", name="request"),
+            _span(trace_id="trace_a", span_id="span_1", name=AGENT_RUN),
+            _span(
+                trace_id="trace_a",
+                span_id="span_2",
+                parent="span_1",
+                name=GEN_AI_CHAT,
+            ),
+            _span(trace_id="trace_b", span_id="span_3", name=AGENT_RUN),
         ]
     )
 
@@ -182,8 +192,13 @@ async def test_span_tree_keeps_parent_link() -> None:
 
     await exporter.export(
         [
-            _span(trace_id="trace_a", span_id="span_1", name="request"),
-            _span(trace_id="trace_a", span_id="span_2", parent="span_1", name="llm.call"),
+            _span(trace_id="trace_a", span_id="span_1", name=AGENT_RUN),
+            _span(
+                trace_id="trace_a",
+                span_id="span_2",
+                parent="span_1",
+                name=GEN_AI_CHAT,
+            ),
         ]
     )
 
@@ -203,7 +218,7 @@ async def test_error_span_is_exported_as_error_level() -> None:
     recorder = _Recorder()
     exporter = _exporter(recorder)
 
-    await exporter.export([_span(status="error", name="llm.call")])
+    await exporter.export([_span(status="error", name=GEN_AI_CHAT)])
 
     span_body = next(
         item["body"] for item in recorder.bodies[0]["batch"] if item["type"] == "span-create"
@@ -310,14 +325,16 @@ async def test_capture_content_opt_in_keeps_raw_text() -> None:
 
 
 async def test_span_context_exports_through_configured_exporter() -> None:
-    """换实现不改协议：`span()` 里一行都没动，export 仍然收到 span。"""
+    """换实现不改协议：W13 给 `span()` 加了 kind/events，调用方仍只管 `export`。"""
 
     recorder = _Recorder()
     exporter = _exporter(recorder)
     previous = configure_exporter(exporter)
 
     try:
-        async with span("llm.call", model="qwen3.8-flash") as item:
+        async with span(
+            GEN_AI_CHAT, kind=SpanKind.GENERATION, model="qwen3.8-flash"
+        ) as item:
             trace_id = item.trace_id
     finally:
         configure_exporter(previous if isinstance(previous, LangfuseExporter) else None)

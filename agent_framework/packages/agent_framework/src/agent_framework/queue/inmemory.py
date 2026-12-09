@@ -21,7 +21,9 @@ from uuid import uuid4
 
 from ..llm.client import ChatCall
 from ..llm.errors import LLMError, ServerBusyError, TaskNotFoundError, error_code_for
-from ..observability import request_scope, trace_scope
+from ..observability import request_scope, run_scope, trace_scope
+from ..semantics import A_AGENT_NAME, A_FINISH_REASON, AGENT_RUN, SpanKind
+from ..tracing import span
 from .base import TaskHandler, TaskRecord, TaskStatus
 
 __all__ = ["InMemoryTaskQueue"]
@@ -168,36 +170,45 @@ class InMemoryTaskQueue:
 
         # 消费者不在任何 HTTP 上下文里：不显式进 scope，任务内部的 LLM 调用
         # 会产出空 trace_id / 空 request_id，trace 从这里断掉。
-        with request_scope(record.request_id), trace_scope(record.trace_id):
-            record.status = TaskStatus.RUNNING
-            record.started_at = self._clock()
-            _LOG.info("task running task_id=%s", task_id)
+        # W13：再补一个 `agent.run` root span，让后台任务也有四级树的根；
+        # 没有它 TracePipeline 只能等 TTL 裁决，慢请求/错误 trace 会晚到。
+        with request_scope(record.request_id), trace_scope(record.trace_id), run_scope():
+            async with span(
+                AGENT_RUN,
+                kind=SpanKind.AGENT,
+                attributes={A_AGENT_NAME: "task_queue", A_FINISH_REASON: "completed"},
+            ) as root:
+                record.status = TaskStatus.RUNNING
+                record.started_at = self._clock()
+                _LOG.info("task running task_id=%s", task_id)
 
-            try:
-                record.result = await self._handler(call)
-                record.status = TaskStatus.SUCCEEDED
-                _LOG.info("task succeeded task_id=%s", task_id)
-            except LLMError as exc:
-                record.status = TaskStatus.FAILED
-                record.error = {
-                    "code": error_code_for(exc),
-                    "message": str(exc),
-                    "provider": exc.provider,
-                }
-                # 失败不是异常：它是这个任务的结果。日志用 error 级别，但不 raise。
-                _LOG.warning(
-                    "task failed task_id=%s code=%s message=%s",
-                    task_id,
-                    record.error["code"],
-                    exc,
-                )
-            except Exception as exc:  # noqa: BLE001 - 兜底：任务崩了也要落状态
-                record.status = TaskStatus.FAILED
-                record.error = {"code": "INTERNAL", "message": str(exc)}
-                _LOG.exception("task crashed task_id=%s", task_id)
-            finally:
-                record.finished_at = self._clock()
-                self._calls.pop(task_id, None)
+                try:
+                    record.result = await self._handler(call)
+                    record.status = TaskStatus.SUCCEEDED
+                    _LOG.info("task succeeded task_id=%s", task_id)
+                except LLMError as exc:
+                    root.attributes[A_FINISH_REASON] = "error"
+                    record.status = TaskStatus.FAILED
+                    record.error = {
+                        "code": error_code_for(exc),
+                        "message": str(exc),
+                        "provider": exc.provider,
+                    }
+                    # 失败不是异常：它是这个任务的结果。日志用 error 级别，但不 raise。
+                    _LOG.warning(
+                        "task failed task_id=%s code=%s message=%s",
+                        task_id,
+                        record.error["code"],
+                        exc,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 兜底：任务崩了也要落状态
+                    root.attributes[A_FINISH_REASON] = "error"
+                    record.status = TaskStatus.FAILED
+                    record.error = {"code": "INTERNAL", "message": str(exc)}
+                    _LOG.exception("task crashed task_id=%s", task_id)
+                finally:
+                    record.finished_at = self._clock()
+                    self._calls.pop(task_id, None)
 
     def _prune(self) -> None:
         """只保留最近 N 条已完成记录。

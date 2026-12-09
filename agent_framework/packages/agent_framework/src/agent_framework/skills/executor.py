@@ -38,6 +38,18 @@ from dataclasses import dataclass, field
 from ..context.schema import ContextItem, ContextKind, TrustLevel
 from ..llm.types import Message, MessageRole, ToolCall
 from ..retrieval.acl import Principal
+from ..semantics import (
+    EVENT_GUARDRAIL,
+    LANGFUSE_OBSERVATION_INPUT,
+    LANGFUSE_OBSERVATION_OUTPUT,
+    TOOL_CATEGORY,
+    TOOL_EXECUTE,
+    TOOL_NAME,
+    TOOL_STATUS,
+    SpanKind,
+    tool_name,
+)
+from ..tracing import add_event, span
 from .audit import AuditLog, ToolAudit, args_digest
 from .contract import (
     CODE_INVALID_ARGUMENTS,
@@ -76,6 +88,22 @@ BOUNDARY_ARGS: dict[str, str] = {
 # 低于"用户刚问的那句话"（在 prompt 尾部，不参与排序）：工具结果是
 # 本轮刚查到的，理应比旧对话更该留下。
 TOOL_RESULT_SCORE = 0.7
+
+# 检索类工具在 Langfuse 里渲染成 retriever（§3.1 L4）。这是有限集合，不是靠
+# 名字里含 "search" 去猜——猜测会让新增一个写操作工具被误标成只读。
+_RETRIEVER_SKILLS = frozenset({"web_search", "web_fetch", "read_file"})
+
+# 与 `planner/base.py::_DENIED` 同一份词表：这些码说明"我们自己的门挡住了"，
+# 不是对方系统坏了。护栏事件只在这些码上发，避免把网络超时也当成拦截。
+_DENIED = frozenset(
+    {
+        "tool_not_visible",
+        "tool_not_found",
+        "invalid_arguments",
+        "permission_denied",
+        "sandbox_denied",
+    }
+)
 
 _TRUNCATION_NOTE = "\n…（结果已截断，保留前 {kept} 字符；完整内容句柄：{handle}）"
 
@@ -190,7 +218,63 @@ class SkillExecutor:
         action_id: str = "",
         approval: str = "",
     ) -> ToolExecution:
-        """执行一次工具调用。**任何失败都返回确定结果**，绝不静默。"""
+        """执行一次工具调用。**任何失败都返回确定结果**，绝不静默。
+
+        W13：这里是 `tool.execute.{name}` 的唯一埋点（§3.1 L4）。包在 `execute`
+        外层而不是 `_succeed` / `_fail` 里，是为了连"工具不存在 / 权限拒绝 /
+        沙箱拒绝"这些**根本没执行**的分支也有 span——它们恰恰是排障最需要的。
+        """
+        # 工具名收敛（§3.4）：只有注册表里存在的名字才进 span name，
+        # 模型幻觉出来的名字一律归到 `tool.execute.unknown`，避免指标基数爆炸。
+        resolved_name = (
+            tool_name(call.name)
+            if self._registry.has(call.name)
+            else f"{TOOL_EXECUTE}.unknown"
+        )
+        kind = (
+            SpanKind.RETRIEVER if call.name in _RETRIEVER_SKILLS else SpanKind.TOOL
+        )
+
+        async with span(
+            resolved_name,
+            kind=kind,
+            attributes={
+                TOOL_NAME: call.name,
+                TOOL_CATEGORY: "mcp",
+                LANGFUSE_OBSERVATION_INPUT: str(dict(call.arguments)),
+            },
+        ) as tool_span:
+            execution = await self._execute_impl(
+                call,
+                principal=principal,
+                stage=stage,
+                action_id=action_id,
+                approval=approval,
+            )
+            tool_span.attributes[TOOL_STATUS] = execution.code
+            tool_span.attributes[LANGFUSE_OBSERVATION_OUTPUT] = (
+                execution.detail or str(execution.message.content)
+                if execution.message is not None
+                else ""
+            )
+            if not execution.ok:
+                tool_span.status = "error"
+                tool_span.error_code = execution.code
+                # 拒绝类（权限 / 可见面 / 沙箱）同时是护栏事件，便于按策略名聚合。
+                if execution.code in _DENIED:
+                    add_event(EVENT_GUARDRAIL, policy=execution.code, tool=call.name)
+            return execution
+
+    async def _execute_impl(
+        self,
+        call: ToolCall,
+        *,
+        principal: Principal | None = None,
+        stage: TaskStage | str = TaskStage.RESEARCH,
+        action_id: str = "",
+        approval: str = "",
+    ) -> ToolExecution:
+        """五道门的实现（W8 D4）。`execute()` 只负责包 span。"""
         subject = principal or Principal.anonymous()
         resolved_stage = stage.value if isinstance(stage, TaskStage) else str(stage)
 
