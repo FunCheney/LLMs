@@ -582,3 +582,87 @@ def test_load_rubric_with_correct_pin_matches_default(monkeypatch: pytest.Monkey
     )
 
     assert load_rubric().digest == DEFAULT_RUBRIC.digest
+
+
+# --------------------------------------------------------------------------- #
+# P0 · 三类失败分列：业务 / 评价 / 采集
+# --------------------------------------------------------------------------- #
+
+
+def test_evaluate_rows_separates_three_failure_classes() -> None:
+    """评价器坏掉不许被算成业务退化，采集缺口也不许折算成分数。"""
+
+    from evals.scripts.w4.judge_agreement import evaluate_rows
+
+    rows = _rows(_agreed(20) + [(1, None), (2, None)])
+    stats = evaluate_rows(  # type: ignore[arg-type]
+        rows, min_kappa=0.4, collection_gaps=2, evidence_gaps=7
+    )
+
+    # _agreed(20) 里人工分 1/2 的共 8 条；两条不可用样本不进业务失败。
+    assert stats["business_failures"] == 8
+    assert stats["evaluation_failures"] == 2
+    assert stats["collection_gaps"] == 2
+    assert stats["evidence_gaps"] == 7
+    assert stats["samples"] == 20
+
+
+def test_evaluate_rows_keeps_failure_counts_on_early_return() -> None:
+    """样本不足 2 条的早退分支也要带同一套字段，否则报告结构会随数据量变形。"""
+
+    from evals.scripts.w4.judge_agreement import evaluate_rows
+
+    stats = evaluate_rows(  # type: ignore[arg-type]
+        _rows([(1, 1.0)]), min_kappa=0.4, collection_gaps=1, evidence_gaps=3
+    )
+
+    assert stats["passed"] is False
+    for key in (
+        "business_failures",
+        "evaluation_failures",
+        "collection_gaps",
+        "evidence_gaps",
+    ):
+        assert key in stats
+
+
+def test_render_report_has_three_failure_section() -> None:
+    from evals.scripts.w4.judge_agreement import evaluate_rows, render_report
+
+    stats = evaluate_rows(  # type: ignore[arg-type]
+        _rows(_agreed(20)), min_kappa=0.4, collection_gaps=0, evidence_gaps=10
+    )
+    text = render_report(
+        _rows(_agreed(20)),  # type: ignore[arg-type]
+        stats,
+        mode="offline",
+        judge_alias="heuristic-keyword",
+        week="2026-W50",
+    )
+
+    assert "三类失败" in text
+    assert "业务失败" in text
+    assert "评价失败" in text
+    assert "采集缺失" in text
+    assert "证据不足：10 条" in text
+
+
+def test_collect_gaps_separates_hard_and_evidence_gaps() -> None:
+    """硬缺口会阻断送审；缺 references 是软缺口，只让 grounding 失去分辨力。"""
+
+    from evals.scripts.w4.judge_agreement import collect_gaps
+
+    annotations = [
+        {"id": "a1", "case_id": "gold-c01", "answer": "ok", "human_score": 3},
+        {"id": "a2", "case_id": "gold-c02", "answer": "", "human_score": 2},
+        {"id": "a3", "case_id": "missing", "answer": "ok", "human_score": 1},
+    ]
+    golden = {
+        "gold-c01": {"messages": [{"role": "user", "content": "q"}], "references": []},
+        "gold-c02": {"messages": [{"role": "user", "content": "q"}], "references": []},
+    }
+    gaps = collect_gaps(annotations, golden)
+
+    assert any("answer 为空" in item for item in gaps["hard"])
+    assert any("不在 golden" in item for item in gaps["hard"])
+    assert gaps["evidence"] == ["gold-c01", "gold-c02"]

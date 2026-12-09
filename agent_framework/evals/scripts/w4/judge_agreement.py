@@ -86,6 +86,10 @@ MIN_ANNOTATIONS = 20
 # 被悄悄丢掉。超过 10% 就不许算通过——先修链路，再谈一致性。
 MAX_PARSE_FAILURE_RATE = 0.10
 
+# 人工分 ≤ 2 视为"业务失败"（被测系统答得差），与 rubric 的 1/3/5 锚同档。
+# 它和评价器自己坏掉是两件事，P0 要求报告分列，不能混成一句"质量下降"。
+BUSINESS_FAILURE_MAX = 2
+
 
 @dataclass(slots=True)
 class Row:
@@ -150,6 +154,52 @@ def load_golden(path: Path) -> dict[str, dict[str, Any]]:
         cases[str(payload["id"])] = payload
 
     return cases
+
+
+def collect_gaps(
+    annotations: list[dict[str, Any]], golden: dict[str, dict[str, Any]]
+) -> dict[str, list[str]]:
+    """只读地盘点采集缺口，分硬/软两类。
+
+    硬缺口：样本根本送不了审（标注缺字段、case 不在 golden、golden 没题干）。
+    这类保持红线——`build_cases` 仍会 SystemExit，不让残缺数据悄悄进系数。
+
+    软缺口：能送审但证据不全，最典型的是 case 没有 `references`。
+    W48 实测 21/24 条 grounding 恒 1，占 25% 权重变成噪声源；这是"量不到"
+    而不是"答得好"，必须单独报出来，不能折算成分数。
+    """
+
+    hard: list[str] = []
+    evidence: set[str] = set()
+
+    for row in annotations:
+        label = str(row.get("id") or row.get("case_id") or "<无 id>")
+        case_id = str(row.get("case_id", ""))
+
+        if not case_id or case_id not in golden:
+            hard.append(f"{label}: case {case_id!r} 不在 golden")
+            continue
+
+        if not str(row.get("answer", "")).strip():
+            hard.append(f"{label}: answer 为空")
+
+        if row.get("human_score") is None:
+            hard.append(f"{label}: human_score 缺失")
+
+        source = golden[case_id]
+        has_user = any(
+            str(message.get("content") or "").strip()
+            for message in source.get("messages", ())
+            if message.get("role") == "user"
+        )
+
+        if not has_user:
+            hard.append(f"{label}: golden {case_id} 没有 user 消息")
+
+        if not source.get("references"):
+            evidence.add(case_id)
+
+    return {"hard": hard, "evidence": sorted(evidence)}
 
 
 def build_cases(
@@ -235,10 +285,22 @@ def evaluate_rows(
     min_kappa: float,
     min_samples: int = MIN_ANNOTATIONS,
     max_parse_failure_rate: float = MAX_PARSE_FAILURE_RATE,
+    collection_gaps: int = 0,
+    evidence_gaps: int = 0,
 ) -> dict[str, Any]:
     usable = [row for row in rows if row.judge is not None and row.judge_rounded is not None]
     unavailable = len(rows) - len(usable)
     parse_failure_rate = round(unavailable / len(rows), 4) if rows else 1.0
+    # P0：三类失败分开记。业务失败是人工判低分的样本；评价失败是 judge 自己
+    # 没评出来；采集缺口来自标注/golden 的字段缺失，三者处置方向完全不同。
+    failure_counts = {
+        "business_failures": sum(
+            1 for row in usable if row.human <= BUSINESS_FAILURE_MAX
+        ),
+        "evaluation_failures": unavailable,
+        "collection_gaps": collection_gaps,
+        "evidence_gaps": evidence_gaps,
+    }
 
     if len(usable) < 2:
         return {
@@ -247,6 +309,7 @@ def evaluate_rows(
             "parse_failure_rate": parse_failure_rate,
             "min_samples": min_samples,
             "max_parse_failure_rate": max_parse_failure_rate,
+            **failure_counts,
             "passed": False,
             "reasons": ["可用的 judge 结果不足 2 条"],
         }
@@ -291,6 +354,7 @@ def evaluate_rows(
         "min_kappa": min_kappa,
         "min_samples": min_samples,
         "max_parse_failure_rate": max_parse_failure_rate,
+        **failure_counts,
         # 用名义 kappa 当主门禁：它比加权 kappa 严，且不容易被"相邻档宽容"救回来。
         "passed": not reasons,
         "reasons": reasons,
@@ -334,6 +398,22 @@ def render_report(
         f"| Spearman | {stats.get('spearman', 'n/a')} | 只看排序 |",
         f"| 完全一致率 | {stats.get('exact_match_rate', 'n/a')} | 分数完全相同 |",
         f"| MAE | {stats.get('mae', 'n/a')} | 平均差几分 |",
+        "",
+        "## 三类失败（不要混成一句「质量下降」）",
+        "",
+        "| 类别 | 条数 | 含义 | 该改谁 |",
+        "|---|---|---|---|",
+        f"| 业务失败 | {stats.get('business_failures', 0)} |"
+        f" 人工分 ≤ {BUSINESS_FAILURE_MAX} 的可用样本 | 改被测系统（prompt / 工具 / 检索） |",
+        f"| 评价失败 | {stats.get('evaluation_failures', 0)} |"
+        " judge 解析失败或不可用，不计入系数 | 修评测器，**不要**去改 prompt |",
+        f"| 采集缺失 | {stats.get('collection_gaps', 0)} |"
+        " 标注或 golden 缺字段，样本无法送审 | 补数据；为零也要看下面的证据缺口 |",
+        "",
+        f"> 证据不足：{stats.get('evidence_gaps', 0)} 条 case 没有 `references`，"
+        "`grounding` 会恒给 1",
+        "> （W48 实测 21/24），占 25% 权重却分辨不出好坏。这是「量不到」不是",
+        "> 「答得好」，系数因此偏乐观；补引用属于采集侧工作，不是调分。",
         "",
         "## 分数分布（看有没有全堆在 4 分）",
         "",
@@ -416,10 +496,27 @@ async def _run(args: argparse.Namespace) -> int:
         )
         return 2
 
+    gaps = collect_gaps(annotations, golden)
+
+    if gaps["hard"]:
+        # 硬缺口下样本根本送不了审。保持红线：不让残缺数据悄悄进系数，
+        # 也不把"采集没采到"写成一个偏低的 kappa。
+        print(f"采集缺失 {len(gaps['hard'])} 处，先补数据再算一致性：", file=sys.stderr)
+
+        for item in gaps["hard"][:10]:
+            print(f"  · {item}", file=sys.stderr)
+
+        return 2
+
     samples = build_cases(annotations, golden)
     judge = build_live_judge(args.alias) if args.live else build_judge(live=False)
     rows, results = await score_all(judge, samples, annotations)
-    stats = evaluate_rows(rows, min_kappa=args.min_kappa)
+    stats = evaluate_rows(
+        rows,
+        min_kappa=args.min_kappa,
+        collection_gaps=len(gaps["hard"]),
+        evidence_gaps=len(gaps["evidence"]),
+    )
     mode = "online" if args.live else "offline"
     alias = getattr(judge, "alias", judge.name)
 
@@ -447,6 +544,12 @@ async def _run(args: argparse.Namespace) -> int:
         # 完全一致率一定要打：W48 那轮名义 kappa 0.61「通过」，而完全一致只有
         # 25%——只报 kappa 会让读者以为两边分数对得上。
         f"完全一致 {_fmt_rate(stats.get('exact_match_rate'))}"
+    )
+    print(
+        f"三类失败：业务 {stats.get('business_failures', 0)} /"
+        f" 评价 {stats.get('evaluation_failures', 0)} /"
+        f" 采集 {stats.get('collection_gaps', 0)}；"
+        f"证据不足 {stats.get('evidence_gaps', 0)} 条（grounding 恒 1，系数偏乐观）"
     )
     print(f"阈值 {args.min_kappa} → {'通过' if stats.get('passed') else '未通过'}（judge={alias}）")
 

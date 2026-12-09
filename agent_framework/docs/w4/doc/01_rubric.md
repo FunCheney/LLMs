@@ -1,5 +1,8 @@
 # Rubric：把「好不好」变成可复现的分
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（R4 规则优先、R6 校准/验收集不混用）；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 W4 时期的 **Rubric 深入解析**，数据结构与不变量仍然成立。
+> **一处现状差异**：rubric 正文与四维权重已外置为内容寻址资产 `prompts/judge/answer-quality@w4-v1.md`（由 `PromptRegistry` 校验指纹），`evals/judge/rubric.py` 改为 `Rubric.from_doc()` 加载；本文按「代码里定义」描述的地方，按上述资产理解。
+
 > 在 Agent 与大模型评估中，Rubric（评估量规）是把开放式、复杂任务转化为**可量化、可复现、可拆解**评分的核心工具。
 > 大模型和 Agent 的输出往往没有唯一标准答案（写代码、深度调研、多步工具调用），精确匹配（Exact Match）直接失效，Rubric 因此成为主流评测范式。
 >

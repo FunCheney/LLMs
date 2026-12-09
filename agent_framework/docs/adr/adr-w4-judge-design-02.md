@@ -1,7 +1,9 @@
 # ADR-W4-01 · Judge 设计：rubric 锚定、走 gateway、以及"一致性系数才是交付物"
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（R4 规则优先、R5 评价失败不是业务失败、R6 校准/验收集不混用）；落地路线 `desgin/eval-evolution-design.md` P2；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 2026-W47 已采纳的决策记录，正文（含 2026-12-02 补记）不因后续实现改写；文末「后续演化」列出此后相关变化。
+
 - 状态：已采纳（2026-W47）
-- 影响范围：`evals/judge/{rubric,llm_judge,stats}.py`、`evals/scripts/judge_agreement.py`
+- 影响范围：`evals/judge/{rubric,llm_judge,stats}.py`、`evals/scripts/w4/judge_agreement.py`
 - 上游约束：ADR-004（业务层不直接 import provider）、ADR-009（alias 与 wire 名分离）
 
 ## 1. 问题
@@ -97,7 +99,7 @@ self._alias = alias or gateway.catalog.routes["strong"].primary
 
 ## 4. 未完成（需要 key）
 
-- LLM judge 的一致性系数：`uv run python evals/scripts/judge_agreement.py --live`
+- LLM judge 的一致性系数：`uv run python evals/scripts/w4/judge_agreement.py --live`（**W48/W49 已实跑**，见文末「后续演化」）
 - 24 条标注目前标了 `labeler: impl-draft`，需要项目负责人逐条复核后改成 `human`；
   自评自标的 kappa 只能证明"流程通"，不能证明"judge 准"——这一条必须由人来签。
 
@@ -107,6 +109,20 @@ judge 一次调用约 600–900 prompt token + 150 output token。按 strong tie
 （`claude-sonnet-4-6`，3/15 USD 每百万）算，**单条评测约 0.4 美分，54 条约 0.2 美元**，
 占整次评测成本的大头（被测模型是 cheap tier）——所以 `run_eval` 默认不开 judge，
 只有 `--judge` 显式打开，且报告里单列 `judge_cost` 与 `judge_alias`。
+
+---
+
+## 后续演化（不改上文决策）
+
+D1–D5 与 2026-12-02 补记至今有效。此后变化：
+
+- **§4「未完成（需要 key）」已部分完成**：W48/W49 在线档实跑（judge=`deepseek-flash`），报告留存在 `evals/history/2026-W48-judge-agreement.md` 与 `2026-W49-judge-agreement.md`；但「24 条标注仍是 `impl-draft`、需人工逐条复核」这条**没有**变。
+- rubric 正文与四维权重外置为 `prompts/judge/answer-quality@w4-v1.md`，`rubric.py` 改为 `Rubric.from_doc()`；D1 的锚点与 0.40/0.25/0.20/0.15 权重内容不变。
+- 解析失败改为「先补救一次，两次都不合法才降级」（`_MAX_ATTEMPTS=2`），`_extract_json` 报错带 `exc.pos` 位置窗口；D4「不许补分」不变。
+- 一致性报告新增 `collect_gaps()`，把业务失败 / 评价失败 / 采集缺失 / 证据缺口分列（P0 ③，对应 R5）；`judge_samples` 只计解析成功条目，成本在失败分支也记。
+- 校准集 / 验证集冻结规则写在 `desgin/eval-evolution-design.md` §9.3；TPR/TNR、abstain、按失败模式分报属 P2，**尚未实现**。
+
+当前脚本路径为 `evals/scripts/w4/judge_agreement.py`；`make judge-agreement` 是独立命令，不在 `run_eval` 内部调用。
 
 ---
 

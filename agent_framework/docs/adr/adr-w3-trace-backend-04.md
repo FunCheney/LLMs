@@ -1,7 +1,9 @@
 # ADR-W3-02：trace 后端选型与隐私边界
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（R2 观测不侵入主链路、R3 语义口径唯一）；目标态 `desgin/OpenTelemetry.md`；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 2026-W46 已采纳的决策记录，正文不因后续实现改写；文末「后续演化」列出此后相关变化。
+
 - 状态：已采纳（2026-W46）
-- 相关：`tracing.py`（W2 的协议）、`exporters/langfuse.py`、`server/app.py` 的注入点
+- 相关：`packages/agent_framework/src/agent_framework/tracing.py`（W2 的协议）、`exporters/langfuse.py`、`server/app.py` 的注入点
 - 影响面：W4 的失败归因、W10 的安全审计、W11 的成本看板
 
 ---
@@ -100,6 +102,17 @@ atexit flush，在 pytest 里很难收干净（`PytestUnraisableExceptionWarning
 - [x] 失败 span 以 `ERROR` 上报（`test_error_span_is_exported_as_error_level`）
 - [x] 注入点在 `create_app`，库本身不连外部服务
 - [ ] 真机验证（需要账号）：跑一次 `/v1/chat`，在 Langfuse 看到含 `llm.call` 的 trace
+
+---
+
+## 后续演化（不改上文决策）
+
+决策 1–5 至今有效，尤其「默认不上报正文」（`capture_content=False`）与「缺 key 降级为 `NoopExporter`」，是 `desgin/Observability & Eval.md` R2 的直接依据。此后变化：
+
+- `RequestLog` 增加 `prompt_versions`（由 `bind_observability()` 在 `create_app` 注册）——加的是**结构化日志字段**，没有动决策 1 约定不改的 `Span` 字段表。
+- 新增 `prompts/` 内容寻址资产与 `PROMPT_PINS` 秒级回滚；`run_eval` 的 snapshot 记 prompt 指纹；`prompts/LINEAGE.md` 记血缘与回滚点。
+- 「未做」表仍成立：采样率、异常/失败 100% 保留、保留期尚未接进 exporter（属 P3）；OTel 兼容层仍不做，目标态架构与引入检查单见 `desgin/OpenTelemetry.md`。
+- 四级 Span 语义是目标态命名，当前实现名仍是 `llm.call`（采集时序见 `desgin/Observability & Eval.md` §3.1）。
 
 ---
 

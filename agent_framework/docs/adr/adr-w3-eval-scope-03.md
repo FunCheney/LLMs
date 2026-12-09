@@ -1,7 +1,9 @@
 # ADR-W3-01：评测分档与可复现性约定
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`；落地路线 `desgin/eval-evolution-design.md`；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 2026-W46 已采纳的决策记录，正文不因后续实现改写；文末「后续演化」列出此后相关变化。
+
 - 状态：已采纳（2026-W46）
-- 相关：`docs/w3/metric-spec-02.md`、`evals/metrics.py`、`evals/scripts/run_eval.py`
+- 相关：`docs/w3/metric-spec-02.md`、`evals/metrics.py`、`evals/scripts/w3/run_eval.py`
 - 影响面：W4 回归门禁、W11 成本看板、W12 趋势图
 
 ---
@@ -97,6 +99,19 @@ runner 逐条 `try/except` 包住，`LLMError` → `CaseStatus.INTERRUPTED`，�
 如果某个语义判据在夹具上稳定成立（例如夹具本身就该包含该关键词），可以在 `offline.expect`
 里复用同一串关键词——**但必须是"因为夹具确实满足"，不是为了让它绿**。
 两者的区别写在 commit message 里，不做自动化检测（自动化检测不了意图）。
+
+---
+
+## 后续演化（不改上文决策）
+
+D1–D4 四条决策至今有效。此后与本文相关的落地变化，以 `docs/notes/w3-w4-call-chains.md` 为准：
+
+- 脚本路径迁到 `evals/scripts/w3/run_eval.py`（周目录分拆）。
+- golden 集新增 `split`（`regression` / `holdout`），日常回归默认 **50 条**、`--include-holdout` 才跑全量 54 条。D2 里的 `pipeline` 结构（`54 / 50 / 4`）是**当时的示意**，当前 `snapshot()` 直接写 `metrics.as_dict()`，实际字段以当期 `eval.json` 为准。
+- 新增统一 `run manifest`（`build_manifest()` → `<week>-manifest.json`），把数据集 / 模型 alias / prompt / Judge rubric / 工具 schema / commit 钉在同一份报告上，是 D3「可复现」的补全（P0）。
+- prompt 改为内容寻址资产（`prompts/` + `PromptRegistry`），`RequestLog.prompt_versions` 让每条 trace 能反查用了哪版 prompt。
+
+上位约束见 `desgin/Observability & Eval.md` §5（manifest 是每次评测的一等字段）；阶段验收见 `desgin/eval-evolution-design.md` P0。
 
 ---
 

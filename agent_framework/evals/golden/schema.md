@@ -27,6 +27,18 @@
 | `expect` | ✅ | **在线档**语义判据，结构见下 |
 | `offline` | 条件 | **离线档**判据 + 夹具映射。`kind=adversarial` 禁止填（见下） |
 | `references` | 可选 | 引用锚点，`validate_golden.py` 校验可达性 |
+| `split` | 可选 | `regression`（默认）/ `holdout`。缺省视为 `regression`，旧数据集不改也能跑 |
+
+### `split`：日常回归集与独立验收集隔离
+
+`holdout` 是**独立验收集**，不参与 `make eval` / `run_eval` 的日常回归；只有显式加
+`--include-holdout` 才会跑。理由：如果一批样本既用来调 rubric、又用来宣布"修好了"，
+门禁永远只会看到自己见过的题。当前 54 条里 4 条标为 `holdout`（`gold-c10` /
+`gold-t11` / `gold-r03` / `gold-s03`），刻意避开 `annotations_v1.jsonl` 里已标注的
+`gold-c01`–`gold-c12`，避免 P2 切校准/验证集时同一道题跨集。
+
+P0 只落「字段 + 过滤 + 校验」这套机制；P1 会用带 `source_trace_id` 的样本扩充它。
+`validate_golden.py` 在全量 54 条上校验分布，`--include-holdout` 不影响校验口径。
 
 ### `expect` / `offline.expect` 支持的判据
 

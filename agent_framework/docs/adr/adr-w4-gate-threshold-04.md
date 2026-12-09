@@ -1,7 +1,9 @@
 # ADR-W4-02 · 回归门禁阈值：为什么用相对劣化 + 绝对下限
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（§5 四分判定、R8 版本必须钉死、R9 自动检查只提供证据）；落地路线 `desgin/eval-evolution-design.md` P3；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 2026-W47 已采纳的决策记录，正文不因后续实现改写；文末「后续演化」列出此后相关变化。
+
 - 状态：已采纳（2026-W47）
-- 影响范围：`evals/scripts/regression_gate.py`、`evals/history/baseline.json`、`.github/workflows/ci.yml`
+- 影响范围：`evals/scripts/w4/regression_gate.py`、`evals/history/baseline.json`、`.github/workflows/ci.yml`
 
 ## 1. 问题
 
@@ -90,6 +92,17 @@ W3 已经定了口径（`docs/w3/metric-spec-02.md` §1）：上游 5xx/限流�
    出现误报就先调阈值再谈加严。
 3. 没有实现"多指标同时轻微劣化"的联合判定（例如成功率 -3% 且延迟 +15%）。
    单指标门槛会漏掉这种"温水"式退化，属 W11 成本/质量看板的事。
+
+---
+
+## 后续演化（不改上文决策）
+
+D1–D6 与阈值表至今有效，是 `desgin/Observability & Eval.md` §5 判分口径的历史依据。此后变化与仍待办：
+
+- 脚本路径迁到 `evals/scripts/w4/regression_gate.py`；`make gate` / `make baseline-snapshot` 是独立命令，不在 `run_eval` 内部调用（见 `docs/notes/w3-w4-call-chains.md` §4）。
+- 日常回归分母从 54 变 **50**（holdout 隔离），`judge_score` 等均值指标会漂移；下期门禁变红先确认是数据集变更还是业务退化，必要时重建基线，**不要用调门槛的方式让它变绿**。
+- `run manifest` 把版本钉进每期报告，补强 D5「基线必须带模型快照」。
+- §5 已知局限 1 / 3 仍未解决；**四分判定**（业务退化 / 评分波动 / 评价失败 / 采集缺失）与重复运行噪声带属 `desgin/eval-evolution-design.md` P3，是下一站，**尚未落地**。上文 `GateVerdict` 仍只有 `passed / violations / warnings / compared / skipped`。
 
 ---
 

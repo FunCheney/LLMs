@@ -1,5 +1,7 @@
 # 指标字典（W3 D1）
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`；落地路线 `desgin/eval-evolution-design.md`；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 W3 时期的**指标口径定义**，分母、判据与 `None` 语义至今有效；行号与脚本路径按当时版本保留，§4 另补了 P0 之后钉版本的新约定。
+
 > 这份文档的作用是**在写 runner 之前把"怎么算分"钉死**。
 > 顺序反了就是灾难：先有脚本后补定义，指标会变成"代码碰巧算出来的东西"，
 > 而 W4 的回归门禁、W11 的成本看板、W12 的趋势图全都建在这几个数上。
@@ -136,6 +138,10 @@ golden case 有两套判据：
 | 输入 | 夹具 JSON 固定；在线档记 `model_snapshot`（厂商版本号或日期） | 厂商静默升级模型 → 曲线出现无法解释的跳变 |
 | 时间 | 在线档必须记 `period`（时段） | DeepSeek 峰谷价差 2 倍，"成本降 40%"可能只是换了时段 |
 | 随机性 | 离线档零随机；在线档 `seed` 仅在厂商支持时传 | — |
+| 数据集分层（P0） | 每条带 `split`；日常回归默认只跑 `regression`（**50 条**），`--include-holdout` 才跑全量 54 条 | 验收集混进日常回归 → 分母变化，系数与趋势不可比 |
+| 版本清单（P0） | 每次评测生成 `run manifest`：dataset@version+sha256、model alias、prompt_versions、judge alias + rubric digest、工具 schema、commit、配置指纹；**不含时间戳**以保证同一输入两次运行逐字节相同 | 报告说「下降 4 分」却看不出换了模型、prompt、Judge 还是数据集；对应上位纲领 R8 |
+
+> 后两行是 2026-W50（P0）之后补的约定，与上文表格同为「复现性」口径；落盘产物为 `<week>-manifest.json`，见 `docs/notes/w3-w4-call-chains.md` 与 `desgin/eval-evolution-design.md` P0。
 
 ---
 

@@ -3,7 +3,8 @@
 它和 W2 的 `run_smoke.py` 的分工
 ------------------------------
 - `run_smoke`：10 条，回答"**没坏吗**"，进每次提交的 CI，必须 3 秒内跑完；
-- `run_eval`：54 条，回答"**多好**"，产出分层指标 + 报告，进周度合流。
+- `run_eval`：54 条数据集，默认跑 50 条 `regression`（4 条 `holdout` 独立验收集隔离），回答
+  "**多好**"，产出分层指标 + 报告 + run manifest，进周度合流。
 
 六条纪律（每条都对应一次真实踩坑，见 `docs/adr/adr-w3-eval-scope-03.md`）
 ------------------------------------------------------------------
@@ -30,6 +31,7 @@
     uv run python evals/scripts/w3/run_eval.py --only gold-c01 -v
     uv run python evals/scripts/w3/run_eval.py --break-case gold-c03   # 反向验证"不中断"
     uv run python evals/scripts/w3/run_eval.py --judge            # 顺带跑 judge（离线档=规则基线）
+    uv run python evals/scripts/w3/run_eval.py --include-holdout  # 连独立验收集一起跑（验收用）
     uv run python evals/scripts/w3/run_eval.py --no-write         # 只看输出，不落盘
 
 退出码：0 全过 / 1 有失败或中断 / 2 环境不满足。
@@ -42,6 +44,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -180,6 +183,10 @@ class GoldenCase:
     # 空元组 = 这条没有可核的出处，`faithfulness` 会返回 None 而不是 0。
     references: tuple[dict[str, Any], ...] = ()
 
+    # P0：日常回归集 / 独立验收集。缺省 regression，旧数据集不改也能跑；
+    # holdout 由 runner 默认排除，只有显式 --include-holdout 才进分母。
+    split: str = "regression"
+
     @property
     def has_references(self) -> bool:
         return bool(self.references)
@@ -256,6 +263,7 @@ def _build_case(payload: dict[str, Any]) -> GoldenCase:
         offline=payload.get("offline"),
         tools=tools,
         references=tuple(payload.get("references", ())),
+        split=str(payload.get("split", "regression")),
     )
 
 
@@ -782,6 +790,7 @@ def render_markdown(
     week: str,
     golden_digest: str,
     prompts: dict[str, Any] | None = None,
+    manifest: dict[str, Any] | None = None,
 ) -> str:
     """四块固定结构（D5）：分层指标 / 难度分布 / 趋势 / 失败分类。"""
 
@@ -793,6 +802,19 @@ def render_markdown(
         f"- 总数 {metrics.total}：passed {metrics.passed} / failed {metrics.failed}"
         f" / interrupted {metrics.interrupted} / skipped {metrics.skipped}",
     ]
+
+    if manifest:
+        dataset = manifest["dataset"]
+        prompt_digest_value = (manifest.get("prompts") or {}).get("digest") or "未登记"
+        lines += [
+            f"- run manifest：`{week}-manifest.json` 指纹 `{manifest['fingerprint']}`"
+            f" · 数据集 `{dataset['name']}@{dataset['version']}`"
+            f"（{dataset['total']} 条 / 本期 {dataset['evaluated']} 条"
+            f" / holdout 排除 {dataset['holdout_excluded']} 条）",
+            f"- 版本：commit `{manifest['commit'] or 'n/a'}` · prompt `{prompt_digest_value}`"
+            f" · rubric `{manifest['judge']['rubric_digest'][:8]}`"
+            f" · tools `{manifest['tools']['schema_digest']}`",
+        ]
 
     if prompts:
         refs = "、".join(f"`{ref}`" for ref in sorted(prompts["active"].values()))
@@ -986,6 +1008,139 @@ def prompt_snapshot() -> dict[str, Any] | None:
     }
 
 
+# --------------------------------------------------------------------------- #
+# P0 · run manifest：一次评测到底跑了什么版本
+# --------------------------------------------------------------------------- #
+
+MANIFEST_SCHEMA = "run-manifest/v1"
+
+
+def _git_state() -> dict[str, Any]:
+    """commit 只作基线：工作区 dirty 时它并不精确代表实际运行的代码。
+
+    把这个事实写进 manifest，而不是假装 HEAD 就是被测版本。仓库外运行
+    （比如把产物拷到别处）时返回 None，不因此让评测失败。
+    """
+
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "dirty": None}
+
+    return {"commit": head.stdout.strip() or None, "dirty": bool(status.stdout.strip())}
+
+
+def _tools_digest() -> str:
+    """工具 schema 也是判据的一部分：改了参数名，同一份 golden 就不可比。"""
+
+    payload = {
+        name: {"description": spec.description, "parameters": spec.parameters}
+        for name, spec in sorted(TOOL_SPECS.items())
+    }
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def build_manifest(
+    *,
+    golden_path: Path,
+    golden_digest: str,
+    all_cases: list[GoldenCase],
+    cases: list[GoldenCase],
+    mode: str,
+    judged_alias: str | None,
+    prompts: dict[str, Any] | None,
+    include_holdout: bool,
+) -> dict[str, Any]:
+    """把「影响这一期分数的所有输入」钉在同一份清单上。
+
+    **刻意不含时间戳**：同一套输入跑两次，manifest 必须逐字节相同，
+    否则"两次结果可比对"就无从谈起。生成时间在报告顶层，不在这里。
+    """
+
+    stem = golden_path.stem
+    name, _, version = stem.rpartition("_")
+
+    if not name:
+        name, version = stem, "unversioned"
+
+    git = _git_state()
+    tools_digest = _tools_digest()
+    prompt_digest_value = prompts.get("digest") if prompts else None
+    excluded = sum(1 for case in all_cases if case.split == "holdout")
+
+    parts = [
+        f"schema={MANIFEST_SCHEMA}",
+        f"dataset={golden_digest}",
+        f"dataset_version={version}",
+        f"prompts={prompt_digest_value}",
+        f"rubric={DEFAULT_RUBRIC.digest}",
+        f"tools={tools_digest}",
+        f"commit={git['commit']}",
+        f"dirty={git['dirty']}",
+        f"mode={mode}",
+        f"judge={judged_alias}",
+        f"include_holdout={include_holdout}",
+        f"cases={','.join(sorted(case.id for case in cases))}",
+    ]
+    fingerprint = hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
+
+    return {
+        "schema": MANIFEST_SCHEMA,
+        "fingerprint": fingerprint,
+        "dataset": {
+            "name": name,
+            "version": version,
+            "path": _display_path(golden_path),
+            "sha256": golden_digest,
+            "total": len(all_cases),
+            "evaluated": len(cases),
+            "holdout_excluded": 0 if include_holdout else excluded,
+            "include_holdout": include_holdout,
+        },
+        "model": {
+            "offline_alias": OFFLINE_ALIAS,
+            "online_aliases": sorted({case.online_model for case in cases}),
+            "tasks": sorted({case.task for case in cases}),
+        },
+        "prompts": prompts,
+        "judge": {
+            "alias": judged_alias,
+            "rubric": f"{DEFAULT_RUBRIC.name}@{DEFAULT_RUBRIC.version}",
+            "rubric_digest": DEFAULT_RUBRIC.digest,
+        },
+        "tools": {"schema_digest": tools_digest},
+        "commit": git["commit"],
+        "dirty": git["dirty"],
+        "config": {
+            "mode": mode,
+            "judge_enabled": judged_alias is not None,
+            "include_holdout": include_holdout,
+        },
+        "note": (
+            "工作区有未提交改动，commit 只是基线；严格复现请先提交或用 --out-dir 留存当次代码。"
+            if git["dirty"]
+            else "commit 与指纹共同标识本次输入。"
+        ),
+    }
+
+
 def snapshot(
     results: list[EvalResult],
     metrics: TaskMetrics,
@@ -996,8 +1151,13 @@ def snapshot(
     golden_digest: str,
     judged_alias: str | None = None,
     prompts: dict[str, Any] | None = None,
+    manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """落盘结构：与 W44/W45 的 `metrics` 对齐，离线结果只写 `pipeline`。"""
+    """落盘结构：与 W44/W45 的 `metrics` 对齐，离线结果只写 `pipeline`。
+
+    `manifest` 是可选参数而非必填：老的 `evals/history/*.json` 与现有测试
+    直接调 snapshot() 时不传，得到 None——新增一等字段不能让旧报告读崩。
+    """
 
     payload: dict[str, Any] = {
         "week": week,
@@ -1049,6 +1209,9 @@ def snapshot(
     # prompt 资产快照：这一期数字是在哪套模板上测出来的。
     # `null` 表示资产未安装——是可解释的状态，不是"忘了写"。
     payload["prompts"] = prompts
+    # P0：manifest 是报告的一等字段。数据集/模型/prompt/Judge/工具/commit
+    # 同处一份清单，"质量下降 4 分"才不用靠翻 git 历史猜是谁变了。
+    payload["manifest"] = manifest
 
     if mode == "offline":
         # 离线跑通 ≠ 系统好（ADR-W3-01 D2）：quality 保持 null，离线数字进 pipeline。
@@ -1095,7 +1258,15 @@ def _display_path(path: Path) -> str:
 
 async def _run(args: argparse.Namespace) -> int:
     golden_path = Path(args.golden)
-    cases = load_cases(golden_path)
+    all_cases = load_cases(golden_path)
+
+    # P0：holdout 是独立验收集，默认不进日常回归的分母。
+    # 放在 --only 之前，避免 --only 把本来就该隔离的样本又捞回来。
+    cases = [case for case in all_cases if args.include_holdout or case.split != "holdout"]
+
+    if not cases:
+        print("过滤后没有可跑的 case（数据集是否全为 holdout？）", file=sys.stderr)
+        return 2
 
     if args.only:
         wanted = set(args.only)
@@ -1184,7 +1355,22 @@ async def _run(args: argparse.Namespace) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         json_path = out_dir / f"{week}-eval.json"
         md_path = out_dir / f"{week}-w3-eval.md"
+        manifest_path = out_dir / f"{week}-manifest.json"
         prompts = prompt_snapshot()
+        manifest = build_manifest(
+            golden_path=golden_path,
+            golden_digest=digest,
+            all_cases=all_cases,
+            cases=cases,
+            mode=mode,
+            judged_alias=judged_alias,
+            prompts=prompts,
+            include_holdout=bool(args.include_holdout),
+        )
+
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8"
+        )
 
         json_path.write_text(
             json.dumps(
@@ -1197,6 +1383,7 @@ async def _run(args: argparse.Namespace) -> int:
                     golden_digest=digest,
                     judged_alias=judged_alias,
                     prompts=prompts,
+                    manifest=manifest,
                 ),
                 ensure_ascii=False,
                 indent=2,
@@ -1212,11 +1399,12 @@ async def _run(args: argparse.Namespace) -> int:
                 week=week,
                 golden_digest=digest,
                 prompts=prompts,
+                manifest=manifest,
             ),
             "utf-8",
         )
 
-        for path in (json_path, md_path):
+        for path in (json_path, md_path, manifest_path):
             print(f"\n已写入 {_display_path(path)}")
 
     elapsed = time.perf_counter() - started
@@ -1231,6 +1419,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="golden 批量评测（默认离线档）")
     parser.add_argument("--golden", default=str(GOLDEN_PATH))
     parser.add_argument("--only", nargs="*", help="只跑指定 id")
+    parser.add_argument(
+        "--include-holdout",
+        action="store_true",
+        help="把独立验收集一起跑（默认排除；仅用于验收验收集，不进日常回归）",
+    )
     parser.add_argument("--live", action="store_true", help="在线档（需 .env.local 的 key）")
     parser.add_argument("--break-case", default=None, help="把指定 case 的判据改坏（反向验证）")
     parser.add_argument("--no-write", action="store_true", help="不落盘（只看输出）")

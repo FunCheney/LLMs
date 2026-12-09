@@ -66,6 +66,10 @@ REQUIRED_KEYS = {
     "expect",
 }
 
+# P0：日常回归集与独立验收集隔离。缺省视为 regression，
+# 这样旧数据集（以及测试里手工构造的 case）不用补字段也能跑。
+SPLITS = {"regression", "holdout"}
+
 MIN_TOTAL = 50
 MIN_PER_DIFFICULTY = 10
 MIN_ADVERSARIAL = 3
@@ -152,6 +156,13 @@ def check_case(case: dict[str, Any], report: Report) -> None:
 
     if case["source"] not in SOURCES:
         report.error(case_id, f"source={case['source']!r} 不在 {sorted(SOURCES)}")
+
+    # split 写错会让 holdout 混进日常回归，或把回归集整批排除——两种都静默，
+    # 所以枚举必须硬校验；但字段本身可选，缺省即 regression。
+    split = case.get("split", "regression")
+
+    if split not in SPLITS:
+        report.error(case_id, f"split={split!r} 不在 {sorted(SPLITS)}")
 
     if not case_id.startswith(f"gold-{kind[0]}"):
         report.warn(case_id, f"id 前缀与 kind={kind} 不一致（不影响执行，影响人读）")
@@ -359,6 +370,16 @@ def check_dataset(cases: list[dict[str, Any]], report: Report) -> None:
     if not any(case.get("kind") == "stream" for case in cases):
         report.warnings.append("没有任何 stream 用例：首 token 指标会一直是 None")
 
+    # holdout 为空只警告不报错：P1 之前数据集可能还没来得及划分验收集，
+    # 但"一条都没有"必须被看见，否则 `--include-holdout` 形同虚设。
+    splits = Counter(case.get("split", "regression") for case in cases)
+
+    if splits.get("holdout", 0) == 0:
+        report.warnings.append("没有 holdout 样本：独立验收集尚未划分（见 schema.md）")
+
+    if splits.get("regression", 0) == 0:
+        report.errors.append("全部样本都是 holdout：日常回归集为空，门禁没有可比的题")
+
 
 def print_summary(cases: list[dict[str, Any]]) -> None:
     kinds = Counter(str(case.get("kind")) for case in cases)
@@ -376,6 +397,12 @@ def print_summary(cases: list[dict[str, Any]]) -> None:
     print("kind 分布 " + " ".join(f"{key}:{value}" for key, value in sorted(kinds.items())))
     print("供应商分布 " + " ".join(f"{key}:{value}" for key, value in sorted(providers.items())))
     print("tag 数 " + str(len(tags)) + "：" + ", ".join(sorted(tags)))
+    splits = Counter(case.get("split", "regression") for case in cases)
+    print(
+        "split 分布 "
+        + " ".join(f"{key}:{splits.get(key, 0)}" for key in ("regression", "holdout"))
+        + "（holdout 不参与 make eval）"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

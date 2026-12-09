@@ -1,5 +1,7 @@
 # RAGAS 三指标口径（W4 D2）
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 W4 时期的**RAGAS 口径定义**，三个指标的 `None` 语义与聚合方式至今有效；与 `docs/w4/doc/02_ragas.md` 的分工是「速查口径」对「实现与实测深度解析」。
+
 > 代码：`evals/judge/ragas_metrics.py` · 聚合：`evals/metrics.py::RagasScores` · 报告：`make run-eval`
 
 ## 0. 为什么这三个

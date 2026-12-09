@@ -55,7 +55,9 @@ smoke: ## 10 条 smoke eval（离线档，model=fixture）
 golden: ## 校验 golden set（引用完整性 / 难度分布 / 去重 / 对抗样例规则）
 	uv run python evals/scripts/w3/validate_golden.py
 
-run-eval: ## 54 条 golden 离线评测（分层指标 + 落盘报告）
+# 数据集 54 条，其中 4 条 holdout 默认隔离，日常回归跑 50 条 regression。
+# 改了 split 划分等于换了数据集，下一期要重建 baseline（否则两期分母不同）。
+run-eval: ## 50 条 golden 离线评测（分层指标 + 落盘报告 + run manifest）
 	uv run python evals/scripts/w3/run_eval.py --week $(WEEK)
 
 run-eval-judge: ## 同上，但顺带跑 judge（离线档=规则基线）

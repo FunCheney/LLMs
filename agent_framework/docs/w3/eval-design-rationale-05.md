@@ -1,5 +1,7 @@
 # W3 / W4 评测体系：六条设计思路
 
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（域内纲领，§4 红线是本文六条思路的上位表述）；落地路线 `desgin/eval-evolution-design.md`；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 W3/W4 时期的**设计动机复盘**，§2 引用的代码行号按当时版本保留，不要按行号去当前代码里找符号。
+
 > 面向：代码已经跑通、想弄清楚「为什么每个 `if` 都这么写」的人。
 > 本文只讲**设计思路**（为什么这样设计）；按什么顺序读代码、三条实测命令、常见误读，见 `../notes/reading-guide.md` 的 W3 / W4 阅读路线。
 > 契约真相源：`../architecture.md`；口径真相源：`metric-spec-02.md`、`../w4/metric-spec-ragas-03.md`。
@@ -137,6 +139,10 @@ UNKNOWN   → 先补埋点，缺哪个 span 就补哪个，别急着改代码
 | `../w4/root-cause-playbook-05.md` | 四层归因的实操手册 |
 | `../w4/w3-w4-eval-rationale-09.md` | 设计依据的文献溯源（理论脉络） |
 | `../notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释 |
+| `../notes/w3-w4-call-chains.md` | **当前代码事实唯一入口**：脚本、函数、命令、产物、退出码 |
+| `../../desgin/Observability & Eval.md` | **上位纲领**：域内红线、判分口径、裁决顺序、设计合规检查 |
+| `../../desgin/eval-evolution-design.md` | 评测演进路线 P0–P3 与每阶段验收 |
+| `../../desgin/OpenTelemetry.md` | 目标态可观测架构与引入条件（当前不实施） |
 | `../../ops/RUNBOOK.md` §9 | 一分钟自检：改完代码先跑这个 |
 
 ---

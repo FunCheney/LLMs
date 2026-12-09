@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_framework.llm.client import ChatOutcome
@@ -59,9 +61,12 @@ def test_single_failure_does_not_abort_batch() -> None:
 
     assert result.returncode == 1
     assert "gold-c03" in result.stdout
-    # 总数仍是 54，说明没有在第一条失败处退出。
-    assert "54 条" in result.stdout
-    assert "passed 49" in result.stdout
+    # 数据集 54 条，默认跑 50 条 regression（4 条 holdout 隔离）。
+    # 总数仍是 50 说明没有在第一条失败处退出。
+    assert "50 条" in result.stdout
+    # 不写死 passed 的条数：数据集构成一变（4 条 adversarial 恒 skipped）
+    # 具体数字就会变，而本测试要证明的只是"一条失败、其余照跑"。
+    assert "failed 1" in result.stdout
 
 
 def test_only_filter_runs_selected_case() -> None:
@@ -368,3 +373,167 @@ def test_prompt_digest_changes_when_a_version_is_republished_with_new_content() 
     second = run_eval.prompt_digest({"p": "p@v1#bbbbbbbbbbbb"})
 
     assert first != second
+
+
+# --------------------------------------------------------------------------- #
+# P0 · run manifest 与 holdout 隔离
+# --------------------------------------------------------------------------- #
+
+
+def _p0_manifest(
+    *,
+    golden_digest: str = "deadbeef",
+    prompts: dict[str, Any] | None = None,
+    include_holdout: bool = False,
+) -> dict[str, Any]:
+    cases = run_eval.load_cases(GOLDEN)
+    selected = [case for case in cases if include_holdout or case.split != "holdout"]
+
+    return run_eval.build_manifest(
+        golden_path=GOLDEN,
+        golden_digest=golden_digest,
+        all_cases=cases,
+        cases=selected,
+        mode="offline",
+        judged_alias=None,
+        prompts=prompts,
+        include_holdout=include_holdout,
+    )
+
+
+def test_snapshot_without_manifest_stays_readable() -> None:
+    """旧报告与旧调用不传 manifest 时不能崩——P0 的向后兼容红线。"""
+
+    from evals.metrics import aggregate
+
+    results = _results()
+    payload = run_eval.snapshot(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_path=GOLDEN,
+        golden_digest="deadbeef",
+    )
+
+    assert payload["manifest"] is None
+    assert payload["golden"]["total"] == len(results)
+
+
+def test_snapshot_records_manifest_as_first_class_field() -> None:
+    from evals.metrics import aggregate
+
+    results = _results()
+    manifest = {"schema": "run-manifest/v1", "fingerprint": "abc123"}
+    payload = run_eval.snapshot(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_path=GOLDEN,
+        golden_digest="deadbeef",
+        manifest=manifest,
+    )
+
+    assert payload["manifest"] == manifest
+
+
+def test_build_manifest_is_byte_stable_across_calls() -> None:
+    """同一套输入两次运行，manifest 必须逐字节相同；里面绝不能有时间戳。"""
+
+    first = _p0_manifest()
+    second = _p0_manifest()
+
+    assert first == second
+    assert first["dataset"]["total"] == 54
+    assert first["dataset"]["evaluated"] == 50
+    assert first["dataset"]["holdout_excluded"] == 4
+    assert first["schema"] == "run-manifest/v1"
+
+
+def test_manifest_fingerprint_tracks_dataset_and_prompts() -> None:
+    """数据集或 prompt 换了，指纹必须换——否则两期分数还是会被当成可比。"""
+
+    base = _p0_manifest()
+
+    assert _p0_manifest(golden_digest="cafebabe")["fingerprint"] != base["fingerprint"]
+
+    prompts = {"digest": "aaaaaaaaaaaa", "active": {}, "pinned": [], "scenes": {}}
+
+    assert _p0_manifest(prompts=prompts)["fingerprint"] != base["fingerprint"]
+
+
+def test_case_without_split_defaults_to_regression(tmp_path: Path) -> None:
+    """旧数据集不补 split 也能跑，缺省不能是 holdout（否则整批被静默排除）。"""
+
+    path = tmp_path / "legacy.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "id": "gold-c01",
+                "kind": "chat",
+                "difficulty": 1,
+                "tags": ["chat"],
+                "source": "handwritten",
+                "task": "chat",
+                "model": "fixture",
+                "online_model": "qwen3.8-flash",
+                "messages": [{"role": "user", "content": "MCP 是什么？"}],
+                "expect": {"text_contains": ["MCP"]},
+            },
+            ensure_ascii=False,
+        ),
+        "utf-8",
+    )
+
+    cases = run_eval.load_cases(path)
+
+    assert len(cases) == 1
+    assert cases[0].split == "regression"
+
+
+def test_default_run_excludes_holdout(tmp_path: Path) -> None:
+    """验收：holdout 在 make eval 的默认路径里不出现。"""
+
+    out = tmp_path / "default"
+    result = _run("--week", "2026-W50-P0", "--out-dir", str(out))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    manifest = json.loads((out / "2026-W50-P0-manifest.json").read_text("utf-8"))
+
+    assert manifest["dataset"]["evaluated"] == 50
+    assert manifest["dataset"]["holdout_excluded"] == 4
+    assert manifest["config"]["include_holdout"] is False
+
+
+def test_include_holdout_runs_full_dataset(tmp_path: Path) -> None:
+    out = tmp_path / "all"
+    result = _run("--week", "2026-W50-P0", "--out-dir", str(out), "--include-holdout")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    manifest = json.loads((out / "2026-W50-P0-manifest.json").read_text("utf-8"))
+
+    assert manifest["dataset"]["evaluated"] == 54
+    assert manifest["dataset"]["holdout_excluded"] == 0
+    assert manifest["config"]["include_holdout"] is True
+
+
+def test_markdown_shows_manifest_fingerprint() -> None:
+    from evals.metrics import aggregate
+
+    results = _results()
+    manifest = _p0_manifest()
+    text = run_eval.render_markdown(
+        results,
+        aggregate(results),
+        mode="offline",
+        week="2026-W46",
+        golden_digest="deadbeef",
+        manifest=manifest,
+    )
+
+    assert "run manifest" in text
+    assert manifest["fingerprint"] in text
+    assert "holdout 排除 4 条" in text

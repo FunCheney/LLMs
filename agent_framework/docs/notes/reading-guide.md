@@ -4,10 +4,13 @@
 > 每份文档末尾都有「阅读顺序 N/M」编号块与上下篇链接，本文是它们的全局索引与阅读路线。
 > 编号规则：**W3–W12 统一为「每个 `wN` 目录独立从 01 编号」**；有子目录的（w4/cases、w7/design、w11/incidents）子目录编号续接父目录之后。
 > 设计动机（为什么这样设计）集中在 `../w3/eval-design-rationale-05.md`；本文只负责"按什么顺序读、读的时候注意什么"。
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（域内纲领）→ 落地路线 `desgin/eval-evolution-design.md`（P0–P3）→ 目标态 `desgin/OpenTelemetry.md`；**当前代码事实唯一入口**是 `docs/notes/w3-w4-call-chains.md`。下文标注「按 W3/W4 当时版本」的行号与命令输出用于理解结构，不要直接套到当前代码上。
 
 ## 一、W3 / W4 阅读路线
 
 W3/W4 几乎没改业务代码：`packages/agent_framework/` 只多了 `exporters/langfuse.py` 和几个 span，其余 2000+ 行全在 `evals/` 下。它们不是新的一层，而是 W1/W2 那套运行时数据的**消费方**。
+
+> **历史任务书的定位**：`w3-tasks-01.md` / `w4-tasks-01.md`（以及各周的 `wN-tasks-01.md`）是当时的**执行清单与骨架代码**，用来交代「那周要做什么」，不是当前实现说明；`cases/` 三篇是当时的实测案例，`doc/` 两篇是深入解析。要照着改代码，先读 `docs/notes/w3-w4-call-chains.md`。
 
 - 设计思路（六条，回答"为什么每个 `if` 这么写"）：`../w3/eval-design-rationale-05.md`
 - 指标口径真相源：`../w3/metric-spec-02.md`、`../w4/metric-spec-ragas-03.md`
@@ -41,7 +44,7 @@ W3/W4 几乎没改业务代码：`packages/agent_framework/` 只多了 `exporter
 
 ### 1.2 阅读顺序（别从 `run_eval.py` 第 1 行开始）
 
-`run_eval.py` 有 1121 行，其中 `print_table` / `render_markdown` / 各种 `_fmt_*` 占了近一半——那是渲染，不是逻辑。
+`run_eval.py` 现有 **1446 行**（W3 当时是 1121 行），其中 `print_table` / `render_markdown` / 各种 `_fmt_*` 占了近一半——那是渲染，不是逻辑；P0 之后又多了 `build_manifest()` / `prompt_snapshot()` 两处版本绑定。
 
 | 步 | 文件 : 行 | 看什么 | 为什么排在这 | 预计 |
 |---|---|---|---|---|
@@ -53,6 +56,8 @@ W3/W4 几乎没改业务代码：`packages/agent_framework/` 只多了 `exporter
 | 6 | `regression_gate.py:63` `:85` `:149` → `attribute_failure.py:50` `:124` | 相对阈值、四层归因 | 消费端。看不懂数据结构就看不懂策略 | 25min |
 | 7 | `tracing.py:74` `:107` `:136` → `exporters/langfuse.py:49` | 协议与实现分离 | 独立模块，不影响主线，最后看 | 15min |
 | 8 | `docs/w3/eval-design-rationale-05.md` | 六条设计思路的收束复盘 | 读完前 7 步再看设计动机，才不会停留在口号 | 20min |
+
+> 上表行号按 W3/W4 **当时版本**保留，用来理解当时的结构分层；**当前符号位置以 `docs/notes/w3-w4-call-chains.md` §7 索引为准**（例：`check` 现为 `run_eval.py:308`、`snapshot` 为 `:1144`、`build_manifest` 为 `:1060`、`regression_gate.py::evaluate` 为 `:183`）。改代码前先用该索引对一次，别照着旧行号跳。
 
 **如果只有半小时**：只做第 1、2 步，再跑一次 §1.3 的第一条命令。先有"字段 → 口径 → 落盘"的印象，再读 `run_eval.py` 就不会迷路。
 
@@ -74,7 +79,7 @@ uv run python evals/scripts/w4/attribute_failure.py
 
 两处实测差异，提前知道能省一次自我怀疑：
 
-- ② **会跑全批，不是只跑那一条**（`--break-case` 是"注入一条失败"，不是"只跑这条"）。预期输出 `54 条：passed 49 / failed 1 / skipped 4 → success_rate 98.0%`——那个 `failed 1` 就是你注入的，断言的是"整批仍跑完"。
+- ② **会跑全批，不是只跑那一条**（`--break-case` 是"注入一条失败"，不是"只跑这条"）。P0 之后默认只跑 `split=regression` 的 **50 条**，实测输出 `50 条：passed 45 / failed 1 / interrupted 0 / skipped 4 → success_rate 97.8%`（加 `--include-holdout` 才是 54 条）——那个 `failed 1` 就是你注入的，断言的是"整批仍跑完"。旧文档里的 `54 条 / 98.0%` 是 P0 之前的数字。
 - ③ 当前 `2026-W47` 快照本身 0 失败，输出是 **"本期没有失败，无需归因"**。这不是跑错了，是没东西可归因。想看真实归因，把 ② 的 `--no-write` 去掉再跑一次让它落盘，然后重跑 ③；或直接对着失败 case 调 `attribute_result()`（`attribute_failure.py:304`）。
 
 ### 1.4 三处容易读错的地方
@@ -147,7 +152,10 @@ uv run python evals/scripts/w4/attribute_failure.py
 | `docs/w4/root-cause-playbook-05.md` | 四层归因的实操手册 |
 | `docs/w4/cases/case-{1,2,3}.md` | 「现象 → 根因 → 量化改进」三篇案例 |
 | `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个） |
-| `docs/notes/w3-w4-call-chains.md` | 代码级调用链路：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval` |
+| `docs/notes/w3-w4-call-chains.md` | **当前代码事实唯一入口**：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval`；含 P0 之后的 manifest / split / 三类失败分列 |
+| `desgin/Observability & Eval.md` | **上位纲领**：域内红线、判分口径、裁决顺序、设计合规检查 |
+| `desgin/eval-evolution-design.md` | 评测演进路线 P0–P3、现状盘点与验收 |
+| `desgin/OpenTelemetry.md` | 目标态可观测架构与引入检查单（当前不实施） |
 | `ops/RUNBOOK.md` §9 | 一分钟自检：改完代码先跑这个 |
 
 ## 二、W5–W12 编号清单
@@ -256,6 +264,8 @@ uv run python evals/scripts/w4/attribute_failure.py
 
 ## 三、统一的阅读逻辑
 
+**先分层，再按顺序**：`desgin/` 三份是「应然」（纲领 / 落地路线 / 目标态），`docs/notes/w3-w4-call-chains.md` 是「当前代码事实」，`docs/w3`、`docs/w4`、`docs/adr` 是「历史决策与设计动机」。读 W3/W4 时若发现行号、路径或命令输出与当前代码对不上，属正常——历史文档按当时版本保留，以调用链笔记为准；口径冲突时以上位纲领为准。
+
 `总纲 → 规格/口径 → ADR 决策动机 → 实操手册/调研 → 验收 → 案例/报告/索引 → 设计思路复盘`。
 
 - **先读每周的 `wN-tasks-01.md`**：它给出五日骨架和被拆解的下游文档，其余文档都是各 Day 的展开。
@@ -270,5 +280,5 @@ uv run python evals/scripts/w4/attribute_failure.py
 |---|---|---|---|
 | W3 | 5 | 独立 01–05（ADR 仍按周内序位编号） | 本文 §一.1 |
 | W4 | 9 | 独立 01–09，`cases/` 子目录续接 | 本文 §一.1 |
-| W5 / W6 / W7 / W8 / W9 / W10 / W11 / W12 | 8 + 4 + 13 + 7 + 8 + 3 + 12 + 6 = 61 | 每周独立 01 起，子目录续接 | 本文 §二 |
-| **合计** | **75** | 全部为「每周独立 + 子目录续接」 | — |
+| W5 / W6 / W7 / W8 / W9 / W10 / W11 / W12 | 8 + 4 + 13 + 7 + 8 + 3 + 12 + 7 = 62 | 每周独立 01 起，子目录续接 | 本文 §二 |
+| **合计** | **76** | 全部为「每周独立 + 子目录续接」 | — |

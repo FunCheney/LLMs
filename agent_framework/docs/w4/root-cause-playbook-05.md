@@ -1,6 +1,8 @@
 # 根因归因手册 · 四层决策树（W4 D4）
 
-> 代码：`evals/scripts/attribute_failure.py` · 上游分类：`evals/scripts/classify_failures.py`
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（R5 评价失败不是业务失败）；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文是 W4 时期的**归因实操手册**，四层 + `UNKNOWN` 的判定顺序至今有效。
+
+> 代码：`evals/scripts/w4/attribute_failure.py` · 上游分类：`evals/scripts/w3/classify_failures.py`
 
 ## 0. 为什么需要这份手册
 

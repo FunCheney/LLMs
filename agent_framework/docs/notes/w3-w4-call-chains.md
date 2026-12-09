@@ -1,7 +1,8 @@
 # W3 / W4 调用链路（代码级）
 
-> 面向：想知道「`make eval` 到底跑了什么」的人。
-> 所有函数名、调用顺序、退出码都是按当前代码逐个读出来的（`evals/scripts/w3/`、`evals/scripts/w4/`、`Makefile`），不是按设计文档推演。读设计动机请配合 `docs/notes/reading-guide.md` §一。
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（域内纲领，红线与判分口径以它为准）；落地路线 `desgin/eval-evolution-design.md`；目标态 `desgin/OpenTelemetry.md`。
+> **本文是「当前代码事实」的唯一入口**：脚本、函数名、命令、产物、退出码按代码逐个核对；`docs/w3/`、`docs/w4/`、`docs/adr/` 下的历史文档保留当时的行号与命令输出，是设计动机与决策记录，不逐字对齐当前实现。
+> 面向：想知道「`make eval` 到底跑了什么」的人。所有函数名、调用顺序、退出码都是按当前代码逐个读出来的（`evals/scripts/w3/`、`evals/scripts/w4/`、`Makefile`），不是按设计文档推演。读设计动机请配合 `docs/notes/reading-guide.md` §一。
 
 ## 0. 一句话定位
 
@@ -10,9 +11,12 @@
 | | W3 | W4 |
 |---|---|---|
 | 入口 | `evals/scripts/w3/run_eval.py`（单入口） | `regression_gate.py` / `judge_agreement.py` / `attribute_failure.py`（三个入口，互不调用） |
-| 输入 | `evals/golden/golden_v1.jsonl` + 夹具 | W3 落盘的 `*-eval.json`、标注文件 |
-| 输出 | `<WEEK>-eval.json` + `<WEEK>-w3-eval.md` | `baseline.json`、`<WEEK>-judge-agreement.md`、终端归因表 |
+| 输入 | `evals/golden/golden_v1.jsonl`（默认过滤 `holdout` 后 **50 条**）+ 夹具 | W3 落盘的 `*-eval.json`、`*-manifest.json`、标注文件 |
+| 输出 | `<WEEK>-eval.json` + `<WEEK>-w3-eval.md` + **`<WEEK>-manifest.json`** | `baseline.json`、`<WEEK>-judge-agreement.md`、终端归因表 |
 | 失败时 | 退出码 1，但**单条 case 异常不中断整批** | gate 1 / agreement 1（条数不足为 2）/ 归因**恒为 0** |
+| 版本 | `build_manifest()` 钉 dataset / model / prompt / judge / tools / commit，不含时间戳 | `baseline.json` 带 commit 与 model_snapshot |
+
+**版本绑定的契约**：`snapshot()` 把 manifest 写成 `eval.json` 的一等字段；旧报告缺 manifest 时给默认值，`regression_gate.load_metrics()` 与 `ops/slo.series_from_eval()` 读旧文件不报错。这是上位纲领 R8「版本必须钉死」的落点。
 
 ---
 
@@ -23,7 +27,8 @@ flowchart TD
     A["make run-eval-judge<br/>run_eval.py --week WEEK --judge"] --> B["main(argv)<br/>argparse"]
     B --> C["_run(args)"]
     C --> D["load_cases(GOLDEN_PATH)<br/>evals/golden/golden_v1.jsonl"]
-    D --> E{"--only ?"}
+    D --> D1["默认过滤 split=holdout<br/>50 条；--include-holdout 才 54 条"]
+    D1 --> E{"--only ?"}
     E -->|有| E1["按 id 过滤<br/>空集 → 返回 2"]
     E -->|无| F
     E1 --> F{"--break-case ?"}
@@ -41,9 +46,10 @@ flowchart TD
     K --> L
     L --> M["aggregate(results) → TaskMetrics"]
     M --> N["metrics.judge_score = mean_overall(scored, DEFAULT_RUBRIC)<br/>metrics.judge_samples = len(scored)（只计评成了的）"]
-    N --> O["print_table()"]
+    N --> NB["build_manifest()<br/>钉 dataset/model/prompt/judge/tools/commit<br/>不含时间戳"]
+    NB --> O["print_table()"]
     O --> P{"--no-write ?"}
-    P -->|无| Q["写 evals/history/&lt;week&gt;-eval.json<br/>写 evals/history/&lt;week&gt;-w3-eval.md"]
+    P -->|无| Q["写 evals/history/&lt;week&gt;-eval.json<br/>写 &lt;week&gt;-w3-eval.md<br/>写 &lt;week&gt;-manifest.json"]
     P -->|有| R["只打印"]
     Q --> S{"failed + interrupted == 0 ?"}
     R --> S
@@ -56,6 +62,18 @@ flowchart TD
 - **退出码只看 `failed + interrupted`**（`_run` 末尾 `bad = metrics.failed + metrics.interrupted`）。**`skipped` 不影响退出码**——离线档的语义类 case 本来就该跳过，把它们算作失败会让离线档永远红。
 - **`--judge` 决定有没有质量指标**。不带它 `judge=None`，`_judge()` 直接返回 `None`，落盘快照的 `judge.samples` 就是 0。
 - **`--break-case` 是反向验证开关**：故意把某条判据改坏，用来证明「一条红、其余照跑」。它是这套 runner 唯一的自证手段。
+- **`--include-holdout` 决定分母**：默认 50 条（`split=regression`），加参数才跑全量 54 条。旧文档里的「54 条」是数据集总数，不是默认跑的条数。
+
+### 1.1 P0 之后新增的四件事（对照旧版文档）
+
+| 变化 | 当前实现 | 读代码时要注意 |
+|---|---|---|
+| `split` 隔离 | `golden_v1.jsonl` 每条带 `split`；`validate_golden.py` 校验枚举与 holdout 存在；`_run()` 默认过滤（50 条），`--include-holdout` 跑 54 条 | 分母 54→50，`judge_score` 等均值指标会漂移；下期门禁变红先确认是数据集变更，必要时重建基线 |
+| `run manifest` | `build_manifest()`（`:1060`）→ `<week>-manifest.json`，并作为 `snapshot()`（`:1144`）一等字段写进 `eval.json`、报告头部显示指纹 | 刻意不含时间戳，同一输入两次运行逐字节相同；旧报告缺字段给默认值 |
+| 三类失败分列 | `judge_agreement.py::collect_gaps()` / `evaluate_rows()` 增 `business_failures` / `evaluation_failures` / `collection_gaps` / `evidence_gaps`，`render_report()` 单列 | 评价失败不再被读成质量退化；当前 10 条 case 无 `references`（证据缺口，W48「grounding 恒 1」的根因） |
+| prompt 版本进 Trace | `RequestLog.prompt_versions`、`bind_observability()`、`prompts/` 内容寻址资产 + `PromptRegistry`、`PROMPT_PINS` / `LINEAGE.md` | 每条 trace 可反查用了哪版 prompt；发布闸门 `make prompt-promote` 默认不落盘 |
+
+> 四项是 `desgin/eval-evolution-design.md` P0 的交付。另外 `--judge` 的解析失败补救（`_MAX_ATTEMPTS=2`，回灌坏输出 + 只改格式）属 W48→W49 修复，见 `docs/adr/adr-w4-judge-design-02.md`「后续演化」。
 
 ---
 
@@ -213,6 +231,8 @@ flowchart LR
 
 `evaluate_rows()` 同时算四个数：二次加权 kappa、名义 kappa、spearman、MAE。**门禁判定用名义 kappa**——它比加权 kappa 严，且不容易被「相邻档宽容」救回来。默认阈值 `DEFAULT_MIN_KAPPA = 0.40`（`--min-kappa` 可覆盖）；`passed` 字段才是退出码依据，其余三个是给人看的。
 
+三道闸门之外，报告还会**分列三类失败**：`business_failures`（业务真的失败）、`evaluation_failures`（Judge 解析失败 / 评测器报错）、`collection_gaps`（缺 span、case 读不到），并单列 `evidence_gaps`（无 `references`，当前 10 条 case）。硬缺口仍阻断退出，软缺口只呈现——这是上位纲领 R5「评价失败不是业务失败」在报告里的落点，P0 ③ 之后才有。
+
 ### 4.3 归因是四层加一个「证据不足」
 
 `attribute()` 的判定顺序固定，先可靠性、再工具、再检索、最后提示词：
@@ -262,16 +282,31 @@ flowchart LR
 
 | 文件 | 关键符号 | 职责 |
 |---|---|---|
-| `evals/scripts/w3/run_eval.py` | `main` / `_run` / `run_offline` / `run_online` / `evaluate` / `_invoke` / `check` / `_check_log` / `_result` / `snapshot` | 批量跑、断言、算指标、落盘 |
+| `evals/scripts/w3/run_eval.py` | `main` / `_run` / `run_offline` / `run_online` / `evaluate` / `_invoke` / `check` / `_check_log` / `_result` / `build_manifest` / `prompt_snapshot` / `snapshot` / `render_markdown` | 批量跑、断言、算指标、钉版本、落盘（1446 行） |
 | `evals/scripts/w3/offline_fixtures.py` | `build_offline_gateway` / `SingleClientRegistry` / `MockLLMClient` / `error_client` | 构造离线网关 |
 | `evals/scripts/w3/classify_failures.py` | `FailureCategory` / `classify` / `summarize` / `is_reliability_code` | 失败分类（码表本体在 `agent_framework.error_codes`） |
-| `evals/scripts/w3/validate_golden.py` | `load` / `check_case` / `check_references` / `check_dataset` | golden 集自检（`make golden`） |
+| `evals/scripts/w3/validate_golden.py` | `load` / `check_case` / `check_references` / `check_dataset` | golden 集自检（`make golden`），含 `split` 枚举与 holdout 存在性 |
 | `evals/metrics.py` | `CaseStatus` / `CaseMetrics` / `EvalResult` / `TaskMetrics` / `aggregate` | 指标口径与聚合 |
-| `evals/scripts/w4/regression_gate.py` | `GateRule` / `DEFAULT_RULES` / `evaluate` / `_check` / `build_baseline` | 回归门禁 |
-| `evals/scripts/w4/judge_agreement.py` | `_run` / `score_all` / `evaluate_rows` / `render_report` | judge 与人工标注一致性 |
+| `evals/scripts/w4/regression_gate.py` | `GateRule` / `DEFAULT_RULES` / `evaluate` / `_check` / `build_baseline` | 回归门禁（当前仍 pass/fail，四分判定属 P3） |
+| `evals/scripts/w4/judge_agreement.py` | `_run` / `score_all` / `collect_gaps` / `evaluate_rows` / `render_report` | judge 一致性 + 三类失败分列 |
 | `evals/scripts/w4/attribute_failure.py` | `Layer` / `Signals` / `attribute` / `from_case_payload` | 四层归因 |
-| `Makefile` | `check` / `golden` / `run-eval-judge` / `gate` / `eval` | 命令入口与依赖顺序 |
+| `prompts/` + `agent_framework/prompts/registry.py` | `PromptRegistry` / `apply_pins` / `env_pins` / `bind_observability` | prompt 内容寻址版本与回滚 |
+| `evals/scripts/w12/prompt_promote.py`、`prompt_lineage.py` | 发布闸门 / `prompts/LINEAGE.md` | prompt 发布与血缘台账 |
+| `Makefile` | `check` / `golden` / `run-eval` / `run-eval-judge` / `gate` / `baseline-snapshot` / `judge-agreement` / `eval` / `prompts` | 命令入口与依赖顺序 |
 
 ---
 
-**相关**：指标口径见 `docs/w3/metric-spec-02.md`；RAGAS 语义见 `docs/w4/metric-spec-ragas-03.md`；归因实操见 `docs/w4/root-cause-playbook-05.md`；阅读路线见 `docs/notes/reading-guide.md`。
+## 8. 文档层级（读到当前实现时先确认自己站在哪一层）
+
+| 层 | 载体 | 回答什么 |
+|---|---|---|
+| 上位约束 | `desgin/Observability & Eval.md` | 应然：红线、分层、判分口径、裁决顺序、设计合规检查 |
+| 落地路线 | `desgin/eval-evolution-design.md` | P0–P3 的阶段目标、验收与当前缺口 |
+| 目标态 | `desgin/OpenTelemetry.md` | 触发引入检查单后才实施的可观测架构 |
+| **当前事实** | **本文** | 代码里现在有什么：脚本 / 函数 / 命令 / 产物 / 退出码 |
+| 导航 | `docs/notes/reading-guide.md` | 按什么顺序读、编号链、常见误读 |
+| 历史动机 | `docs/w3/`、`docs/w4/`、`docs/adr/` | 当时为什么这么定（行号与命令输出按当时版本保留） |
+
+冲突时的顺序：**上位约束 > 本文（当前事实）> 历史文档**。历史文档里出现过时的行号或路径，以本文为准；本文与上位纲领冲突，先改代码或走「改纲领 → 同步下位」流程。
+
+**相关**：指标口径见 `docs/w3/metric-spec-02.md`；RAGAS 语义见 `docs/w4/metric-spec-ragas-03.md`；归因实操见 `docs/w4/root-cause-playbook-05.md`；阅读路线见 `docs/notes/reading-guide.md`；决策动机见 `docs/adr/adr-w3-eval-scope-03.md`、`adr-w3-trace-backend-04.md`、`adr-w4-judge-design-02.md`、`adr-w4-gate-threshold-04.md`。

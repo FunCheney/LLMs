@@ -208,3 +208,65 @@ def test_validator_catches_size_regression(tmp_path: Path, needle: str) -> None:
 
     assert result.returncode == 1
     assert needle in result.stderr
+
+
+# --------------------------------------------------------------------------- #
+# P0 · split：日常回归集与独立验收集隔离
+# --------------------------------------------------------------------------- #
+
+
+def test_split_values_are_valid_and_holdout_exists() -> None:
+    cases = _cases()
+    splits = {case.get("split", "regression") for case in cases}
+
+    assert splits <= {"regression", "holdout"}
+
+    holdout = [case["id"] for case in cases if case.get("split") == "holdout"]
+
+    assert len(holdout) == 4
+    assert len(cases) - len(holdout) >= 50
+    # holdout 刻意避开已人工标注的 case，否则 P2 切校准/验证集会跨集。
+    annotations = REPO_ROOT / "evals" / "judge" / "annotations_v1.jsonl"
+    annotated = {
+        json.loads(line)["case_id"]
+        for line in annotations.read_text("utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("//")
+    }
+
+    assert not set(holdout) & annotated
+
+
+def test_validator_rejects_unknown_split(tmp_path: Path) -> None:
+    """split 写错会静默改变分母，必须硬报错。"""
+
+    def mutate(lines: list[str]) -> list[str]:
+        return [
+            line.replace('"split": "regression"', '"split": "validation"', 1)
+            if '"gold-c01"' in line
+            else line
+            for line in lines
+        ]
+
+    result = _validate(_mutate(tmp_path, mutate))
+
+    assert result.returncode == 1
+    assert "split" in result.stderr
+
+
+def test_validator_warns_when_holdout_is_empty(tmp_path: Path) -> None:
+    """验收集为空只警告不阻断，但必须被看见——否则 --include-holdout 形同虚设。"""
+
+    def mutate(lines: list[str]) -> list[str]:
+        return [line.replace('"split": "holdout"', '"split": "regression"') for line in lines]
+
+    path = _mutate(tmp_path, mutate)
+    result = subprocess.run(
+        [sys.executable, str(VALIDATOR), "--golden", str(path), "-v"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0
+    assert "没有 holdout 样本" in result.stdout
