@@ -195,6 +195,8 @@ run_eval.py、一次完整 run 的输出、history json。我会看：**单条�
 - [ ] `docs/adr/adr-w3-trace-backend-04.md`：为什么选它、字段映射、隐私边界
 - [ ] 单测：缺 key 降级、异常 span 仍 export、trace_id 串联
 
+> **W13 注**：`llm.call` / `tool.execute` / `task.step` 是 W3 当时的分层名，按 L3 规则保留。当前四级命名为 `agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}`，工具名带有限集合后缀；Langfuse 侧还补了 `langfuse.observation.type` 映射与 Span Events。见 `docs/adr/adr-w13-runtime-observability-01.md` 与 `desgin/OpenTelemetry.md` §0。
+
 ### 引导框架
 
 ```python

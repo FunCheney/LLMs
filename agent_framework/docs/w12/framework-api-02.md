@@ -3,6 +3,8 @@
 > 一句话：**公共面是扫出来的，不是想出来的**。`evals/scripts/api_audit.py` 扫产品真实
 > import，顶层只导出「起一个服务、发一条 chat」所需的 13 个符号，其余按能力子包访问；
 > `apps/` 已无一处穿透到实现模块。门禁：`uv run python evals/scripts/api_audit.py --check`。
+>
+> **W13 现状注**：本文记录 W12 D1 当时的数字与路径，按 L3 规则保留。当前（W13）变化：审计脚本在 `evals/scripts/w12/api_audit.py`、契约测试在 `packages/agent_framework/tests/w12/test_public_api.py`；顶层 `__all__` 由 13 增至 **14**（新增 `configure_exporter`，产品进程也要独立装观测出口）；`agent_framework.server` 新增 `build_agent_runtime` / `AgentRuntime` / `router` 三个浅路径导出，产品侧 `growth_agent/app.py` 已改从子包浅路径 import。审计规则未放宽，仍是 `--check` 全绿。
 
 ## 1. 判据：什么叫「真实使用过」
 

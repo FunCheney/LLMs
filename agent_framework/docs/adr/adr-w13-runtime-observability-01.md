@@ -1,6 +1,6 @@
 # ADR-W13-01：运行时观测按四级 Span 树落地
 
-> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（L1，尤其 R2 观测不侵入主链路、R3 语义口径唯一、R8 版本必须钉死）；目标态 `desgin/OpenTelemetry.md`（L2，本文**不触发**其 §10 引入检查单）；**当前代码事实**以 `docs/notes/w3-w4-call-chains.md` 为唯一入口。本文记录本次「运行时观测整体按设计落地」的决策，正文不因后续实现改写；改动清单见文末。
+> **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（L1，尤其 R2 观测不侵入主链路、R3 语义口径唯一、R8 版本必须钉死）；目标态 `desgin/OpenTelemetry.md`（L2，本文**不触发**其 §10 引入检查单）；**运行时观测当前代码事实**以本文决策表 + `desgin/OpenTelemetry.md` §0 状态表 + `packages/agent_framework/tests/w13/` 为准，`docs/notes/w3-w4-call-chains.md` 是离线评测链路的当前事实入口。本文记录本次「运行时观测整体按设计落地」的决策，正文不因后续实现改写；实施状态见文末。
 
 - 状态：已采纳（2026-W50）
 - 取代：`adr-w3-trace-backend-04.md` **决策 1 的「Span 字段一个字不改」条款**；该 ADR 决策 2–5 继续有效
@@ -94,6 +94,27 @@ Collector 侧的脱敏 / 尾部采样 / 大载荷卸载 / spanmetrics 仍是 `Op
 - 不改变：`run_eval.py` / `regression_gate.py` / `llm_judge.py` 的判分口径；`ops/slo.py` 的数据源；`make eval` 的产物文件名；旧 `*-eval.json` 的可读性。
 - 未做（明确记录）：OTel SDK / Collector / W3C 传播 / spanmetrics / Langfuse Dataset 回流 UI / 真实用户反馈渠道。这些由 `OpenTelemetry.md` §10 检查单裁决。
 
+### 实施状态（2026-W50 收尾）
+
+①–⑧ 已按用户指定顺序全部完成，结论仍是「按设计落地、但检查单未触发」：
+
+| 步骤 | 落点 |
+|---|---|
+| ① 定口径 | 本文 + L1 §1.2/§3.0/§3.1/§7.1/R3 + L2 顶部说明与 §0 状态表 + `adr-w3-trace-backend-04.md` 后续演化（C10 冲突已声明取代） |
+| ② 抽象 | `semantics.py`、`tracing.py`（`kind` / `events` / `sampled` / `add_event` / `current_span`）、`observability.py`（`run_scope` / checkpoint / 主体 contextvar）、`config.py`（三项 trace 配置 + `langfuse_capture_content`）、`exporters/pipeline.py` |
+| ③ root span 与产品装配 | `server/middleware.py`、`queue/inmemory.py`；框架 `server/app.py` 与产品 `growth_agent/app.py` 都改走 `build_pipeline` 并在 lifespan `aclose()` |
+| ④ 改名与事件 | `llm/client.py` 两处 `gen_ai.chat` + 首 token 事件；`guardrails/pipeline.py` / `hitl.py` 补护栏与审批事件 |
+| ⑤ step / tool 与 loop 接入 | `planner/react.py`、`plan_execute.py`、`multi_agent/supervisor.py`、`skills/executor.py`；`planner/reasoners.py::LLMReasoner` 改走 `LLMGateway`；`server/agent_runtime.py` + `routes_agent.py`（`POST /v1/agent/run`） |
+| ⑥ 映射与采样 | `exporters/langfuse.py`（`langfuse.observation.type`、`span.events`、root 由 `parent_span_id is None` 认、trace metadata 写主体与 run 聚合、正文默认指纹化） |
+| ⑦ 测试 | `tests/w2/test_tracing.py` 与 `tests/w3/test_langfuse_exporter.py` 断言改用四级命名；新增 `tests/w13/` 20 条；`make lint` / `make type`（148 文件）/ `make prompts` / 全量 pytest 全绿 |
+| ⑧ L3 文档同步 | `docs/notes/w3-w4-call-chains.md`、`reading-guide.md`、`llm-gateway-chat.md`、`docs/w12/framework-api-02.md`、`docs/w2/w2-tasks.md`、`docs/w3/w3-tasks-01.md`、`docs/log.md`、`evals/scripts/w2/w2_e2e_check.py`、`desgin/eval-evolution-design.md` §9.4 |
+
+三处收尾修正（不属决策变更，只让代码与文档自洽）：
+
+- **公共 API 审计**：新增符号触发 `test_audit_script_passes` 失败。按「补导出、不放宽审计」处理——顶层 `__init__.py` 导出 `configure_exporter`（13 → 14 个），`server/__init__.py` 导出 `build_agent_runtime` / `AgentRuntime` / `router`，产品侧 `growth_agent/app.py` 改从子包浅路径 import。`--check` 恢复全绿。
+- **`span()` 签名**：为过 mypy 把控制参数与动态属性分离，新增 `attributes: dict[str, Any] | None` 参数（直接 kwargs 仍由 `**extra` 接住），8 处 `**{...}` 改为 `attributes={...}`；`OBSERVATION_TYPE` 的 key 类型由 `dict[SpanKind, str]` 对齐为 `dict[str, str]`（`Span.kind` 是 str）。接口语义未变。
+- **口径唯一性**：`LEGACY_NAMES` 只给旧报告读；`tests/w13/` 用 `semantics.py` 常量断言，历史文档里的 `llm.call` / `request` / `task.step` 按 L3 规则保留当时事实并加「已被取代」注。
+
 ---
 
-> **阅读顺序**：`desgin/Observability & Eval.md` §6 → 本文 → `docs/notes/w3-w4-call-chains.md`（当前代码事实）→ `docs/adr/adr-w3-trace-backend-04.md`（历史决策与隐私边界）。
+> **阅读顺序**：`desgin/Observability & Eval.md` §6 → 本文 → `desgin/OpenTelemetry.md` §0（运行时观测现状）与 `docs/notes/w3-w4-call-chains.md`（评测链路当前事实）→ `docs/adr/adr-w3-trace-backend-04.md`（历史决策与隐私边界）。

@@ -23,3 +23,5 @@
 > **阅读顺序 6/7** · 12 周关键取舍总表（全局索引）
 > **为什么排在这里**：不含新知识，是全 12 周横向路标；须先读过 W1-W11 与本周产出才能读懂，放末尾作收官总览。
 > **阅读链**：上一篇 `interview-prep-05.md` → 下一篇 `evidence-index-07.md`
+>
+> **W13 衔接注**：本表收口于 W12，按「12 周」范围不追加行。W13 的运行时观测决策（四级 Span 命名取代 `llm.call`、agent loop 接进 HTTP、C1–C10 合规结论）见 `docs/adr/adr-w13-runtime-observability-01.md`；它取代了 `adr-w3-trace-backend-04.md` 决策 1 的字段冻结条款，其余历史取舍不变。

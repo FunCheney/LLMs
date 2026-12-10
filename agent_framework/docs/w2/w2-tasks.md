@@ -166,6 +166,8 @@ class ServerBusyError(LLMError):
 - [ ] 在 `LLMGateway.chat`/`stream` 每次实际调用处包一个 `span("llm.call", ...)`，记录 `first_token_ms`/`latency_ms`/tokens
 - [ ] 单测：trace_id 贯穿嵌套 span、contextvar 在并发请求间不串
 
+> **W13 注**：本节与下面「自检」里的 `llm.call` 是 W2 当时的名字，按 L3 规则保留。当前实现名为 `gen_ai.chat`（四级 Span 树的 generation 层），属性走 `semantics.py` 的 `gen_ai.*`，首 token 改记 `gen_ai.first_token` Span Event；`request` / `task.step` 同理已由 `agent.run` / `agent.step.{index}` 取代。见 `docs/adr/adr-w13-runtime-observability-01.md`。
+
 ### 引导框架
 
 ```python

@@ -1,7 +1,8 @@
 # W3 / W4 调用链路（代码级）
 
 > **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（域内纲领，红线与判分口径以它为准）；落地路线 `desgin/eval-evolution-design.md`；目标态 `desgin/OpenTelemetry.md`。
-> **本文是「当前代码事实」的唯一入口**：脚本、函数名、命令、产物、退出码按代码逐个核对；`docs/w3/`、`docs/w4/`、`docs/adr/` 下的历史文档保留当时的行号与命令输出，是设计动机与决策记录，不逐字对齐当前实现。
+> **本文是「离线评测链路当前代码事实」的唯一入口**：脚本、函数名、命令、产物、退出码按代码逐个核对；`docs/w3/`、`docs/w4/`、`docs/adr/` 下的历史文档保留当时的行号与命令输出，是设计动机与决策记录，不逐字对齐当前实现。
+> **运行时观测是另一条链**（W13 / `ADR-W13-01`）：四级 Span 树、Span Events、按 trace 采样与非阻塞批量的当前事实见 `docs/adr/adr-w13-runtime-observability-01.md` 决策表与 `desgin/OpenTelemetry.md` §0 状态表；代码落点是 `semantics.py`（唯一口径表）、`tracing.py` / `observability.py`、`exporters/pipeline.py` / `langfuse.py`、`server/middleware.py` / `agent_runtime.py` / `routes_agent.py`，以及 `packages/agent_framework/tests/w13/`。本文不覆盖这些模块。
 > 面向：想知道「`make eval` 到底跑了什么」的人。所有函数名、调用顺序、退出码都是按当前代码逐个读出来的（`evals/scripts/w3/`、`evals/scripts/w4/`、`Makefile`），不是按设计文档推演。读设计动机请配合 `docs/notes/reading-guide.md` §一。
 
 ## 0. 一句话定位
@@ -303,7 +304,8 @@ flowchart LR
 | 上位约束 | `desgin/Observability & Eval.md` | 应然：红线、分层、判分口径、裁决顺序、设计合规检查 |
 | 落地路线 | `desgin/eval-evolution-design.md` | P0–P3 的阶段目标、验收与当前缺口 |
 | 目标态 | `desgin/OpenTelemetry.md` | 触发引入检查单后才实施的可观测架构 |
-| **当前事实** | **本文** | 代码里现在有什么：脚本 / 函数 / 命令 / 产物 / 退出码 |
+| **当前事实（评测链路）** | **本文** | 代码里现在有什么：脚本 / 函数 / 命令 / 产物 / 退出码 |
+| 当前事实（运行时观测） | `docs/adr/adr-w13-runtime-observability-01.md` + `desgin/OpenTelemetry.md` §0 | 四级 Span 树 / Events / 采样 / 批量 / agent loop 端点已落地；OTel SDK 与 Collector 仍是目标态 |
 | 导航 | `docs/notes/reading-guide.md` | 按什么顺序读、编号链、常见误读 |
 | 历史动机 | `docs/w3/`、`docs/w4/`、`docs/adr/` | 当时为什么这么定（行号与命令输出按当时版本保留） |
 

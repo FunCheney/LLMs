@@ -22,8 +22,8 @@ B 的镜像同样没装 `local` extra，原因相同——"连数据库"和"跑�
 
 | 端口 | 谁 | 出现在 | 备注 |
 |---|---|---|---|
-| 8000 | agent-server | 形态 A / B | 框架服务，`/v1/chat`、`/v1/tasks` |
-| 8100 | growth-agent | 形态 A / B | 产品服务，`/v1/draft` 在这里 |
+| 8000 | agent-server | 形态 A / B | 框架服务，`/v1/chat`、`/v1/tasks`、`/v1/agent/run` |
+| 8100 | growth-agent | 形态 A / B | 产品服务，`/v1/draft` 在这里；W13 起同样挂了 `/v1/agent/run`（只读 search/fetch 桩，不接 workspace） |
 | 6379 | redis | 形态 B | 会话存储；裸进程默认 memory，不用它 |
 | 5433 → 容器 5432 | pgvector | 形态 B / C | **宿主是 5433**，写错就连到本机别的 postgres |
 | 7233 | temporal | `--profile temporal` | W9 才用 |

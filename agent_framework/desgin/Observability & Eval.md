@@ -269,7 +269,7 @@ flowchart LR
 
 | 本文章节 | 现有实现落点 |
 |---|---|
-| §3.1 树状追踪 | `semantics.py`（唯一口径表）、`observability.py`（`RequestLog` / contextvar / `run_scope`）、`tracing.py`（`Span` / `SpanEvent` / `TraceExporter` / `add_event`）、`exporters/pipeline.py`（采样与批量）、`exporters/langfuse.py`（语义映射）、`server/middleware.py`（root）、`server/routes_agent.py`（loop 宿主） |
+| §3.1 树状追踪 | `semantics.py`（唯一口径表）、`observability.py`（`RequestLog` / contextvar / `run_scope`）、`tracing.py`（`Span` / `SpanEvent` / `TraceExporter` / `add_event`）、`exporters/pipeline.py`（采样与批量）、`exporters/langfuse.py`（语义映射）、`server/middleware.py`（root）、`server/agent_runtime.py` + `server/routes_agent.py`（loop 宿主）、`planner/`（step）、`llm/client.py`（generation）、`skills/executor.py`（tool）；契约证据 `packages/agent_framework/tests/w13/` |
 | §3.2–3.3 评测与裁判 | `evals/golden/`、`evals/judge/rubric.py`、`llm_judge.py`、`evals/scripts/w3/run_eval.py` |
 | §3.4 / §5 闭环与判定 | `evals/scripts/w4/regression_gate.py`、`judge_agreement.py`、`ops/slo.py`、`ops/alerts.yml` |
 | §5 版本与发布 | `prompts/`（`PromptRegistry` / `LINEAGE.md`）、`evals/scripts/w12/prompt_promote.py`、`evals/history/` |
@@ -323,8 +323,8 @@ flowchart TD
 
 1. 本文 §2（层级）→ §4（红线）→ §6（合规检查）：先知道什么不能做、什么必须回答。
 2. 按图读代码：§3.0 架构图定位模块边界 → §3.1 采集时序图跟一次请求 → §7.1 评测流程图跟三条 make 命令 → §3.4 闭环图看回流。先确认哪些能力已经存在，避免重造。
-3. 按任务选一份 L2：做评测流程读 `eval-evolution-design.md`，做可观测架构读 `OpenTelemetry.md`；读后者前先看 `tracing.py` 与 `exporters/langfuse.py` 的模块头，否则会误以为项目欠一整套可观测系统。
-   要动手改代码时先落到 L3 文档层：`docs/notes/w3-w4-call-chains.md` 给当前脚本 / 函数 / 命令 / 产物，`docs/notes/reading-guide.md` 给编号链与常见误读；`docs/w3`、`docs/w4`、`docs/adr` 只回答「当时为什么这么定」。
+3. 按任务选一份 L2：做评测流程读 `eval-evolution-design.md`，做可观测架构读 `OpenTelemetry.md`；读后者前先看 `tracing.py`、`exporters/pipeline.py` 与 `exporters/langfuse.py` 的模块头，否则会误以为项目欠一整套可观测系统。
+   要动手改代码时先落到 L3 文档层：评测链路的当前脚本 / 函数 / 命令 / 产物看 `docs/notes/w3-w4-call-chains.md`，运行时观测的当前事实看 `docs/adr/adr-w13-runtime-observability-01.md` 与 `OpenTelemetry.md` §0 状态表；`docs/notes/reading-guide.md` 给编号链与常见误读，`docs/w3`、`docs/w4`、`docs/adr` 其余只回答「当时为什么这么定」。
 4. 动手前用 §6 检查单过一遍；发现与红线冲突，回到本文。
 
 > 本文描述的是**应然**，不记录实施进度、阶段成果与版本迭代；实现与专项设计变化时，只需检查是否触碰 §4 红线与 §5 口径。

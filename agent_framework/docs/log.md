@@ -677,7 +677,7 @@ Gate 5 第 3 条原写「Recall@K 相对 baseline 提升 ≥10%」。**这条无
 | # | 问题 | 处理 |
 |---|---|---|
 | 1 | 在线档质量分仍为 null | 填 `.env.local` 后 `make run-eval WEEK=2026-W47 --live`，回填 quality 与模型快照日期 |
-| 2 | Langfuse 只做过单测与降级验证 | 注册账号 → 配 `LANGFUSE_*` → 跑一次 `/v1/chat` → 确认 `llm.call` span 与 trace 树 |
+| 2 | Langfuse 只做过单测与降级验证 | 注册账号 → 配 `LANGFUSE_*` → 跑一次 `/v1/chat` → 确认 `llm.call` span 与 trace 树（W13 注：现名 `gen_ai.chat`，见 `adr-w13-runtime-observability-01.md`） |
 | 3 | 4 条对抗样例长期 skipped | W4 接 Judge 后改为在线档评估；每期报告保留 skip_rate |
 | 4 | `judge_score` 字段恒 null | W4 接 LLM-as-judge，在此之前"质量趋势"只有成功率一条线 |
 

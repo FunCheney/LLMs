@@ -261,3 +261,22 @@ Makefile::eval
 7. **评价失败不进任何一集**：解析失败、`abstain`、采集缺 span 的条目单独记入三类失败，不参与 TPR/TNR 的分母（见 P0 ③ 与 §6 红线 3）。
 
 > 这一节目前只是**约定**，没有代码切分。P2 才实现 `calibration/` 资产与切分参数；在此之前不要手动把标注文件拆成两份，否则 W48/W49 的历史报告会失去可比基准。
+
+### 9.4 W13 运行时观测已补齐（不属于 P0–P3）
+
+2026-W50 按 `ADR-W13-01` 在**轻量 Span 上**补齐了 §3.1 的结构层。它不属于 P0–P3 中任何一阶段，也不改变本文的阶段划分：
+
+| 已落地 | 落点 |
+|---|---|
+| 四级 Span 树 `agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}` | `semantics.py`（唯一口径表）+ `server/middleware.py`、`planner/`、`llm/client.py`、`skills/executor.py` |
+| Span Events / checkpoint 绑定 / session·user·tenant 维度 | `tracing.py::add_event()`、`observability.py::run_scope()` / `bind_checkpoint()` |
+| 非阻塞批量、按整条 trace 尾部采样、错误/慢请求 100% 保留 | `exporters/pipeline.py::TracePipeline` |
+| Langfuse 语义映射与默认不采正文 | `exporters/langfuse.py`、`Settings.langfuse_capture_content=False` |
+| W9 planner 接进 HTTP | `server/agent_runtime.py` + `POST /v1/agent/run`；产品侧同步装配 exporter |
+| 契约证据 | `packages/agent_framework/tests/w13/`（20 条）、`tests/w2/test_tracing.py`、`tests/w3/test_langfuse_exporter.py` 已改用四级命名 |
+
+**边界，别把「结构层补齐」读成「演进完成」**：
+
+- P1（Trace → 回归集回流）、P2（Judge 误判成本 / 校准集切分）、P3（在线质量信号与自动回归）**仍未实现**；`regression_gate.py` 仍是 pass/fail，四分判定属 P3。
+- `OpenTelemetry.md` §10 引入检查单**未触发**：没有 OTel SDK / Collector、W3C `traceparent` 跨进程传播、spanmetrics / Prometheus；Langfuse Dataset 回流 UI 与真实用户反馈渠道也未接。
+- 因此 `OpenTelemetry.md` §0 状态表里「四级 Span 树」是「已落地」，其余目标态项仍是「部分 / 未做」。读 §9.1 第 240 行那句「先读模块头」时，注意 `tracing.py` 模块头已同时写了「为什么不引 OTel」与「W13 补齐了语义」两件事。

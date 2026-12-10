@@ -219,7 +219,7 @@ async def check_trace(client: httpx.AsyncClient, failures: list[str]) -> None:
         failures.append(f"C: 日志 trace_id {record.get('trace_id')} != 响应头 {trace_id}")
 
     if not record.get("span_id"):
-        failures.append("C: RequestLog.span_id 为空，span 没包到 llm.call")
+        failures.append("C: RequestLog.span_id 为空，span 没包到 gen_ai.chat")
 
     if record.get("first_token_ms") is None:
         failures.append("C: 流式日志 first_token_ms 为空")

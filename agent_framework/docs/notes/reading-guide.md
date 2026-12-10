@@ -151,11 +151,12 @@ uv run python evals/scripts/w4/attribute_failure.py
 | `docs/adr/adr-w4-gate-threshold-04.md` | 相对阈值与 `min_absolute` 的取值依据 |
 | `docs/w4/root-cause-playbook-05.md` | 四层归因的实操手册 |
 | `docs/w4/cases/case-{1,2,3}.md` | 「现象 → 根因 → 量化改进」三篇案例 |
-| `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个） |
-| `docs/notes/w3-w4-call-chains.md` | **当前代码事实唯一入口**：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval`；含 P0 之后的 manifest / split / 三类失败分列 |
+| `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个；W13 后 span 名已改为 `gen_ai.chat`，文首有现状注） |
+| `docs/notes/w3-w4-call-chains.md` | **评测链路当前代码事实唯一入口**：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval`；含 P0 之后的 manifest / split / 三类失败分列 |
+| `docs/adr/adr-w13-runtime-observability-01.md` | **W13 运行时观测决策**：四级 Span 命名取代 `llm.call`、agent loop 接进 HTTP、C1–C10 合规结论 |
 | `desgin/Observability & Eval.md` | **上位纲领**：域内红线、判分口径、裁决顺序、设计合规检查 |
-| `desgin/eval-evolution-design.md` | 评测演进路线 P0–P3、现状盘点与验收 |
-| `desgin/OpenTelemetry.md` | 目标态可观测架构与引入检查单（当前不实施） |
+| `desgin/eval-evolution-design.md` | 评测演进路线 P0–P3、现状盘点与验收（§9.4 记 W13 边界） |
+| `desgin/OpenTelemetry.md` | 目标态架构与引入检查单；**四级 Span 语义 / Events / 采样 / 批量已在轻量 Span 上落地**，OTel SDK / Collector / W3C / spanmetrics 仍未引入 |
 | `ops/RUNBOOK.md` §9 | 一分钟自检：改完代码先跑这个 |
 
 ## 二、W5–W12 编号清单
@@ -264,7 +265,7 @@ uv run python evals/scripts/w4/attribute_failure.py
 
 ## 三、统一的阅读逻辑
 
-**先分层，再按顺序**：`desgin/` 三份是「应然」（纲领 / 落地路线 / 目标态），`docs/notes/w3-w4-call-chains.md` 是「当前代码事实」，`docs/w3`、`docs/w4`、`docs/adr` 是「历史决策与设计动机」。读 W3/W4 时若发现行号、路径或命令输出与当前代码对不上，属正常——历史文档按当时版本保留，以调用链笔记为准；口径冲突时以上位纲领为准。
+**先分层，再按顺序**：`desgin/` 三份是「应然」（纲领 / 落地路线 / 目标态），`docs/notes/w3-w4-call-chains.md` 是「评测链路当前代码事实」，运行时观测的当前事实见 `docs/adr/adr-w13-runtime-observability-01.md` 与 `desgin/OpenTelemetry.md` §0 状态表，`docs/w3`、`docs/w4`、`docs/adr` 其余是「历史决策与设计动机」。读 W3/W4 时若发现行号、路径或命令输出与当前代码对不上，属正常——历史文档按当时版本保留，以调用链笔记为准；口径冲突时以上位纲领为准。历史验收文案里的 `llm.call` / `request` / `task.step` 是 W2/W3 当时的名字，当前实现名见 `semantics.py`（`LEGACY_NAMES` 只给读旧报告用）。
 
 `总纲 → 规格/口径 → ADR 决策动机 → 实操手册/调研 → 验收 → 案例/报告/索引 → 设计思路复盘`。
 

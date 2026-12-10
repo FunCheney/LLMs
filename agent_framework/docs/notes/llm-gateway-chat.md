@@ -1,7 +1,9 @@
 # `LLMGateway.chat()` 逐行注释与解析
 
-> 源码：`packages/agent_framework/src/agent_framework/llm/client.py:144-263`
+> 源码：`packages/agent_framework/src/agent_framework/llm/client.py:144-263`（W2 行号；W13 后已漂移）
 > 定位：**编排层**。`LLMClient`（adapter）只负责 wire ↔ internal 的协议翻译；`LLMGateway` 负责路由、能力校验、重试、退避、计量、成本、日志、fallback。
+>
+> **W13 现状注**：下面「逐行注释版」是 W2 骨架的教学版，重试 / 日志 / fallback 的判断仍然成立；但 §3.1 的 Span 埋点已由 `llm.call` 换成四级命名 `gen_ai.chat`（`ADR-W13-01`），属性改走 `semantics.py` 的 `gen_ai.*` / `langfuse.observation.*`，首 token 改记 `gen_ai.first_token` Span Event，正文默认只留指纹（`capture_content=False`）。代码块里的 span 调用已同步为当前形态；`RequestLog` 的 18 个字段语义未动。
 
 ## 一句话概括
 
@@ -43,16 +45,22 @@ async def chat(self, call: ChatCall) -> ChatOutcome:
 
         # ── 阶段 3：重试维度
         for attempt in range(1, self._settings.max_attempts + 1):
-            # span 只包「一次真实 HTTP」，不是包整个 chat()：
-            # 重试 3 次就该有 3 个 span，trace 里才看得出是第几次才通。
-            async with span(
-                "llm.call",
-                task=call.task,
-                alias=alias,
-                provider=adapter.name,
-                attempt=attempt,
-                stream=False,
-            ) as current_span:
+                # span 只包「一次真实 HTTP」，不是包整个 chat()：
+                # 重试 3 次就该有 3 个 span，trace 里才看得出是第几次才通。
+                # W13：四级语义的 generation 层，名字/属性只从 semantics.py 取；
+                # input 正文由 exporter 默认指纹化，不落 Langfuse（C7）。
+                async with span(
+                    GEN_AI_CHAT,
+                    kind=SpanKind.GENERATION,
+                    task=call.task,
+                    attempt=attempt,
+                    stream=False,
+                    attributes={
+                        GEN_AI_SYSTEM: adapter.name,
+                        GEN_AI_REQUEST_MODEL: alias,
+                        LANGFUSE_OBSERVATION_INPUT: str(call.messages),
+                    },
+                ) as current_span:
                 try:
                     # adapter.chat 只做协议翻译（OpenAI/Anthropic/Qwen 各家格式 → LLMResponse）
                     # **call.opts 透传**：temperature / max_tokens 等厂商中立参数，网关不认识具体字段

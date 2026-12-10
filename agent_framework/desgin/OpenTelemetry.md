@@ -21,10 +21,12 @@
 | W3C `traceparent` 跨服务串联 | 无；当前以单机 + 离线回放为主 | **未做**：出现跨进程排障需求再评审 |
 | Span-to-Metrics 派生 | `ops/slo.py` 直接从 `RequestLog` 算可用性 / 首 token p95 / 单任务成本 | **已有替代**：不重复埋一套指标 |
 | 版本随 Trace 记录 | `RequestLog.prompt_versions`（W12）+ run manifest 的 dataset@version+sha256 / model alias / prompt_versions / judge rubric digest / 工具 schema digest / commit / 配置指纹 | **已落地**：六类版本进 manifest；不含时间戳以保证可复现 |
+| 多轮 Agent 编排的线上宿主 | `server/agent_runtime.py`（`LLMReasoner` → `PlanExecutePlanner` → `StepRunner` → `SkillExecutor`）+ `POST /v1/agent/run`；框架与产品 `create_app()` 都装配 `AgentRuntime`，工具只接只读 `search` / `fetch` | **已落地**：W9 planner 不再只活在测试与离线脚本里，step / tool 两层在生产有宿主 |
+| 主体维度 / 逻辑回放点 / 时间点事件 | `observability.run_scope()`（session / user / tenant）、`bind_checkpoint()`（`trace_id:turn`）、`tracing.add_event()`；Langfuse trace metadata 写主体与 run 聚合，`span.events` 写事件 | **已落地**：checkpoint 仍是逻辑点，未接 `memory/short_term.py` 的真实 `Checkpoint` |
 | Trace-to-Dataset 回流 | `evals/golden/golden_v1.jsonl` 54 条静态集 | **未接通**：样本没有 `source_trace_id`，日常回归集与验收集未隔离（见评测方案 P1） |
 | 反馈 / Judge / 回归闭环 | `llm_judge.py` + `judge_agreement.py` + `regression_gate.py` | **部分**：有系数与门禁，缺校准集冻结、TPR/TNR、回归四分判定（见评测方案 P2/P3） |
 
-**结论**：下面这套方案描述的是目标态，不是已经存在的能力。当前工作优先把评测闭环接通；OTel 的引入条件见文末第 10 节。运行时观测（四级树 / Events / 采样 / 批量）已在轻量 Span 上补齐，**不等于**检查单触发；检查单第 5 条（评测闭环 P0–P2）仍未满足，P1/P2 前不引入 OTel。
+**结论**：下面这套方案描述的是目标态，不是已经存在的能力。当前工作优先把评测闭环接通；OTel 的引入条件见文末第 10 节。运行时观测（四级树 / Events / 采样 / 批量）已在轻量 Span 上补齐，框架与产品两个进程都装配了 `TracePipeline`，契约证据在 `tests/w13/`（20 条）与改名后的 `tests/w2` / `tests/w3` 断言里；这**不等于**检查单触发：检查单第 5 条（评测闭环 P0–P2）仍未满足，P1/P2 前不引入 OTel。
 
 ## 1. 设计目标与核心原则
 
