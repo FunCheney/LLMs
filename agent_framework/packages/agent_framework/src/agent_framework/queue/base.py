@@ -21,8 +21,6 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
-from ..llm.client import ChatCall
-
 __all__ = [
     "TaskHandler",
     "TaskQueue",
@@ -38,10 +36,11 @@ class TaskStatus(StrEnum):
     FAILED = "failed"
 
 
-# 消费者只依赖"给我一个 ChatCall，回一个可 JSON 化的 dict"。
-# 不直接依赖 ChatOutcome / ChatResponse：队列不该知道 HTTP 投影长什么样，
-# 否则 W9 换成 workflow 时要把序列化逻辑再抄一遍。
-TaskHandler = Callable[[ChatCall], Awaitable[dict[str, Any]]]
+# 队列只做"入队 → 透传 → 存结果"，载荷的具体类型由 handler 解释：
+# W2 是 ChatCall（一次模型调用），W14 又多了 AgentCall（一次 agent 运行）。
+# 队列不该 import 这两种载荷——那会让 queue 反向依赖 server/llm 的业务类型，
+# 也违背"换个载荷就换个 handler"的边界。泛型 Any 在这里是刻意的。
+TaskHandler = Callable[[Any], Awaitable[dict[str, Any]]]
 
 
 @dataclass(slots=True)
@@ -81,7 +80,7 @@ class TaskRecord:
 class TaskQueue(Protocol):
     async def enqueue(
         self,
-        call: ChatCall,
+        call: Any,
         *,
         request_id: str | None = None,
         trace_id: str | None = None,

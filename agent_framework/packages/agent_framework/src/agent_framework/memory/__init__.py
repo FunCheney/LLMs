@@ -24,8 +24,9 @@ from .compaction import (
     estimate_request_tokens,
 )
 from .extract import (
+    DEFAULT_EXTRACT_SPEC,
     EXTRACT_MAX_ITEMS,
-    KNOWN_KEYS,
+    ExtractionSpec,
     MemoryExtractor,
     is_explicit_instruction,
     parse_extraction,
@@ -98,9 +99,9 @@ from .working import (
 )
 
 __all__ = [
+    "DEFAULT_EXTRACT_SPEC",
     "DEFAULT_TTL_S",
     "EXTRACT_MAX_ITEMS",
-    "KNOWN_KEYS",
     "LATEST_VERSION",
     "MIN_CONFIDENCE",
     "MIGRATIONS",
@@ -113,6 +114,7 @@ __all__ = [
     "DerivationStatus",
     "Event",
     "EvidenceType",
+    "ExtractionSpec",
     "InMemoryMemoryStoreV2",
     "InMemoryShortTermStores",
     "LongTermMemory",

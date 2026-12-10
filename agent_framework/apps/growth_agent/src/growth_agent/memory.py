@@ -35,6 +35,7 @@ from agent_framework.llm import ChatCall, LLMGateway, Message, MessageRole
 from agent_framework.memory import (
     Candidate,
     EvidenceType,
+    ExtractionSpec,
     MemoryExtractor,
     MemoryItem,
     MemoryKind,
@@ -53,6 +54,19 @@ from agent_framework.memory.schema import utc_now
 from growth_agent.memory_target import build_pg_target_runtime
 
 logger = logging.getLogger(__name__)
+
+
+# 品牌场景的提取词表：这段是**产品语义**，放在产品层。
+# 框架只提供 ExtractionSpec 与格式/信任级规则，不知识别 brand_tone 是什么。
+GROWTH_EXTRACT_SPEC = ExtractionSpec(
+    keys=frozenset({"brand_tone", "forbidden_words", "past_topics"}),
+    scene_rules=(
+        "- brand_tone 只收品牌整体语气/人设（如 专业克制、年轻活泼）；"
+        "写作手法（句长、标点、排版）不是调性，不要归到 brand_tone\n"
+        "- forbidden_words 只收具体的词或固定表述（如「最」「第一」「最好用」）\n"
+        "- past_topics 只收做过的选题/内容主题"
+    ),
+)
 
 
 def _vec_literal(vector: Sequence[float]) -> str:
@@ -119,8 +133,16 @@ _IDENTIFIER = re.compile(r"^[A-Za-z0-9_]+$")
 KNOWLEDGE_TABLE = "rag_chunks"
 
 _COLUMNS = (
-    "id", "key", "value", "confidence", "source_session", "trust",
-    "created_at", "expires_at", "dedupe_hash", "superseded_by",
+    "id",
+    "key",
+    "value",
+    "confidence",
+    "source_session",
+    "trust",
+    "created_at",
+    "expires_at",
+    "dedupe_hash",
+    "superseded_by",
 )
 
 
@@ -176,8 +198,16 @@ class PgVectorMemoryStore:
         vectors = await self._embed(texts)
         rows = [
             (
-                r.id, r.key, r.value, r.confidence, r.source_session, r.trust,
-                r.created_at, r.expires_at, r.dedupe_hash, r.superseded_by,
+                r.id,
+                r.key,
+                r.value,
+                r.confidence,
+                r.source_session,
+                r.trust,
+                r.created_at,
+                r.expires_at,
+                r.dedupe_hash,
+                r.superseded_by,
                 _vec_literal(v),
             )
             for r, v in zip(records, vectors, strict=True)
@@ -248,18 +278,14 @@ class PgVectorMemoryStore:
 
     async def _embed(self, texts: list[str]) -> list[list[float]]:
         loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(
-            self._executor, self._embedder.embed_documents, texts
-        )
+        results = await loop.run_in_executor(self._executor, self._embedder.embed_documents, texts)
         return [r.vector for r in results]
 
     async def _run(self, func: Any, *args: Any) -> Any:
         import functools
 
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            self._executor, functools.partial(func, *args)
-        )
+        return await loop.run_in_executor(self._executor, functools.partial(func, *args))
 
 
 def make_target_summarizer(gateway: LLMGateway, *, max_tokens: int = 600) -> Any:
@@ -268,9 +294,7 @@ def make_target_summarizer(gateway: LLMGateway, *, max_tokens: int = 600) -> Any
     async def summarize(
         previous: StructuredSummary | None, events: Sequence[Any]
     ) -> StructuredSummary:
-        lines = [
-            f"[{event.seq}] {event.role}: {event.payload[:800]}" for event in events
-        ]
+        lines = [f"[{event.seq}] {event.role}: {event.payload[:800]}" for event in events]
         prompt = (
             "把下面的交互历史压缩成结构化 JSON，只输出 JSON，不要其他文字。\n"
             '格式：{"decisions":[{"content":"...","source_refs":[1]}],'
@@ -318,11 +342,7 @@ def _to_memory_item(result: MemoryResult) -> MemoryItem:
         value=result.content,
         confidence=max(0.0, min(1.0, result.score)),
         source_session=result.observed_at or "",
-        trust=(
-            "user"
-            if result.evidence_type is EvidenceType.USER_STATEMENT
-            else "external"
-        ),
+        trust=("user" if result.evidence_type is EvidenceType.USER_STATEMENT else "external"),
         created_at=_epoch_of(result.observed_at),
     )
 
@@ -421,9 +441,7 @@ class MemoryRuntime:
             return None
 
         self._source_seq += 1
-        source_id = (
-            f"src_{source_session[:24]}_{self._source_seq}_{int(time.time())}"
-        )
+        source_id = f"src_{source_session[:24]}_{self._source_seq}_{int(time.time())}"
         await self.target.add_source(
             Source(
                 id=source_id,
@@ -509,6 +527,6 @@ def build_memory_runtime(
         target=target,
         gateway=gateway,
         settings=settings,
-        extractor=MemoryExtractor(gateway),
+        extractor=MemoryExtractor(gateway, spec=GROWTH_EXTRACT_SPEC),
         scope=MemoryScope(tenant_id="default"),
     )

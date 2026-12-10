@@ -9,6 +9,10 @@
 - 本包**不新造错误码**。`Attempt.error_code` 用 `agent_framework.error_codes` 那份。
 """
 
+from .assets import (
+    register_prompt_modules,
+    registered_prompt_modules,
+)
 from .model import (
     LEGACY_MAPPINGS,
     Attempt,
@@ -52,6 +56,8 @@ __all__ = [
     "allowed_from_run",
     "allowed_from_step",
     "is_terminal",
+    "register_prompt_modules",
+    "registered_prompt_modules",
     "state_breakdown",
     "state_from_legacy",
     "stuck_runs",

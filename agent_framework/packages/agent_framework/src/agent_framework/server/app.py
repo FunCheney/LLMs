@@ -95,13 +95,23 @@ def create_app(
     app.state.exporter = resolved_exporter
     app.state.session_store = session_store or build_session_store(settings)
     app.state.limiter = limiter or build_limiter(resolved_gateway.catalog, settings)
+
+    # W13：让生产进程真的有 agent loop 宿主，四级树里的 step / tool 两层才不是纸面结构。
+    # W14：把 session_store 注入执行内核——传了 session_id 的多轮运行才有历史。
+    resolved_agent_runtime = agent_runtime or build_agent_runtime(
+        resolved_gateway, session_store=app.state.session_store
+    )
+    app.state.agent_runtime = resolved_agent_runtime
+
+    # W14：队列 handler 按载荷分发——ChatCall 走 W2 的一次模型调用，
+    # AgentCall 走执行内核。长任务与同步 /v1/agent/run 从此是同一套语义。
+    from .agent_task import make_task_dispatcher
+
     app.state.task_queue = task_queue or InMemoryTaskQueue(
-        make_task_handler(resolved_gateway),
+        make_task_dispatcher(make_task_handler(resolved_gateway), resolved_agent_runtime),
         max_size=settings.task_queue_size,
         workers=settings.task_workers,
     )
-    # W13：让生产进程真的有 agent loop 宿主，四级树里的 step / tool 两层才不是纸面结构。
-    app.state.agent_runtime = agent_runtime or build_agent_runtime(resolved_gateway)
 
     app.add_middleware(RequestIDMiddleware)
     app.include_router(chat_router)
@@ -120,9 +130,7 @@ def create_app(
             "version": __version__,
             "session_backend": settings.session_backend,
             "in_flight": (
-                limiter_state.in_flight()
-                if isinstance(limiter_state, ConcurrencyLimiter)
-                else {}
+                limiter_state.in_flight() if isinstance(limiter_state, ConcurrencyLimiter) else {}
             ),
             "queue": (
                 queue_state.snapshot()

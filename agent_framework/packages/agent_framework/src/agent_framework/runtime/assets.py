@@ -56,6 +56,8 @@ __all__ = [
     "capture",
     "content_version",
     "prompt_versions",
+    "register_prompt_modules",
+    "registered_prompt_modules",
     "skill_drift",
 ]
 
@@ -64,13 +66,25 @@ _LOG = logging.getLogger(__name__)
 ASSET_KINDS: tuple[str, ...] = ("code", "model", "prompt", "skill", "rag", "memory")
 
 # **尚未外置**的 prompt 模块：模板还拼在代码里，所以只能拿源码指纹顶一下。
-# `agent_framework.llm.client` 已从这里移除——它是 HTTP 客户端，不含任何 prompt，
+# 模块名由上层注册——框架不该知道产品有哪些模块（通用底座不认识 growth_agent）。
+# `agent_framework.llm.client` 也不在其中：它是 HTTP 客户端，不含任何 prompt，
 # 把它算进 prompt 版本等于让"改缓存逻辑"显示成"prompt 改版"。
-PROMPT_MODULES: tuple[str, ...] = (
-    "growth_agent.answer",
-    "growth_agent.pipeline.seo",
-    "growth_agent.pipeline.style",
-)
+_PROMPT_MODULES: list[str] = []
+
+
+def register_prompt_modules(modules: Iterable[str]) -> None:
+    """注册本进程里"prompt 仍拼在代码中"的模块，供资产快照收录。
+
+    由应用边界在 `create_app()` 调用；不传就没有 inline prompt 版本——
+    这不是缺失，而是"所有 prompt 都已外置"的正确状态。
+    """
+    for name in modules:
+        if name not in _PROMPT_MODULES:
+            _PROMPT_MODULES.append(name)
+
+
+def registered_prompt_modules() -> tuple[str, ...]:
+    return tuple(_PROMPT_MODULES)
 
 
 def content_version(payload: Any, *, length: int = 8) -> str:
@@ -191,7 +205,7 @@ def model_versions(catalog: Any) -> list[AssetVersion]:
 
 
 def prompt_versions(
-    modules: Sequence[str] = PROMPT_MODULES,
+    modules: Sequence[str] | None = None,
     *,
     registry: Any | None = None,
 ) -> list[AssetVersion]:
@@ -206,7 +220,8 @@ def prompt_versions(
     """
 
     versions = _prompt_asset_versions(registry)
-    versions.extend(_inline_prompt_versions(modules))
+    selected = registered_prompt_modules() if modules is None else tuple(modules)
+    versions.extend(_inline_prompt_versions(selected))
     return versions
 
 
@@ -361,7 +376,7 @@ def capture(
     *,
     catalog: Any | None = None,
     skills: Iterable[Any] = (),
-    prompt_modules: Sequence[str] = PROMPT_MODULES,
+    prompt_modules: Sequence[str] | None = None,
     prompt_registry: Any | None = None,
 ) -> AssetSnapshot:
     """抓一份快照。**六类都要有**，缺了就在 `missing_kinds` 里显形。

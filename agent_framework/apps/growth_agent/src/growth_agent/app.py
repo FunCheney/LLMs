@@ -36,6 +36,7 @@ from agent_framework import __version__ as framework_version
 from agent_framework.exporters import build_pipeline
 from agent_framework.llm import LLMGateway
 from agent_framework.prompts import bind_observability
+from agent_framework.runtime import register_prompt_modules
 from agent_framework.server import (
     RequestIDMiddleware,
     build_agent_runtime,
@@ -80,6 +81,15 @@ def create_app(
     # 其余还拼在代码里（由 `assets.prompt_versions()` 以 `module:` 前缀记录），
     # 所以这里注册表可能只有一条——**一条也是对的，空表才是错的**。
     bind_observability()
+    # 本产品仍有三个 prompt 拼在代码里；把它们登记进资产快照。
+    # 框架不认识产品模块名，注册发生在应用边界（通用底座不内置业务模块）。
+    register_prompt_modules(
+        (
+            "growth_agent.answer",
+            "growth_agent.pipeline.seo",
+            "growth_agent.pipeline.style",
+        )
+    )
 
     resolved_settings = settings or Settings()
     resolved_gateway = gateway if gateway is not None else build_gateway(resolved_settings)
@@ -100,13 +110,15 @@ def create_app(
             await app.state.gateway.aclose()
             await app.state.exporter.aclose()
 
-    app = FastAPI(
-        title="growth-agent", version=growth_agent.__version__, lifespan=lifespan
-    )
+    app = FastAPI(title="growth-agent", version=growth_agent.__version__, lifespan=lifespan)
 
     app.state.gateway = resolved_gateway
     app.state.exporter = resolved_exporter
     # W13：产品侧也挂上 agent loop，四级树在 8100 端口的进程里同样成立。
+    # W14：三件套的注入点在这里——框架只给默认只读 stub / 匿名主体 / 无状态；
+    # 产品要接真工具或带会话，就传 clients / principal / session_store。
+    # 当前 growth-agent 的主力链路是 /v1/answer（自带 W7 记忆），agent loop
+    # 保持只读默认，故此处不注入——"没注入"本身就是最小权限的正确状态。
     app.state.agent_runtime = build_agent_runtime(resolved_gateway)
     app.state.settings = resolved_settings
     # 惰性装配用。Lock 在没有运行中的事件循环时也能构造（3.10+）。

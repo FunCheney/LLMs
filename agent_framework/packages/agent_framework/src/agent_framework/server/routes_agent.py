@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..config import ConfigError
 from ..observability import current_request_id, current_trace_id
+from ..retrieval.acl import Principal
 from .agent_runtime import AgentRuntime
 
 router = APIRouter()
@@ -24,6 +25,14 @@ router = APIRouter()
 class AgentRunRequest(BaseModel):
     task: str = Field(min_length=1, max_length=4000)
     max_steps: int | None = Field(default=None, ge=1, le=20)
+    # W14：多轮会话 id。None = 无状态运行（W13 行为）；传了则装载历史并回写本轮。
+    session_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+        description="多轮会话 id；需要记忆时传，框架不替调用方生成",
+    )
 
 
 def _runtime(request: Request) -> AgentRuntime:
@@ -35,7 +44,16 @@ def _runtime(request: Request) -> AgentRuntime:
 
 @router.post("/v1/agent/run")
 async def run_agent(body: AgentRunRequest, request: Request) -> JSONResponse:
-    result = await _runtime(request).run(body.task, max_steps=body.max_steps)
+    # 鉴权中间件把 Principal 放 request.state；未开鉴权时按匿名处理。
+    principal = getattr(request.state, "principal", None)
+    if not isinstance(principal, Principal):
+        principal = None
+    result = await _runtime(request).run(
+        body.task,
+        max_steps=body.max_steps,
+        session_id=body.session_id,
+        principal=principal,
+    )
 
     return JSONResponse(
         {

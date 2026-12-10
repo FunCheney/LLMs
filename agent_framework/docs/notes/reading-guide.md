@@ -154,6 +154,7 @@ uv run python evals/scripts/w4/attribute_failure.py
 | `docs/notes/llm-gateway-chat.md` | 上游：`LLMGateway.chat()` 逐行注释（读评测前建议先看这个；W13 后 span 名已改为 `gen_ai.chat`，文首有现状注） |
 | `docs/notes/w3-w4-call-chains.md` | **评测链路当前代码事实唯一入口**：W3 批量 → 单条 `evaluate` → W4 三条链路 → `make eval`；含 P0 之后的 manifest / split / 三类失败分列 |
 | `docs/adr/adr-w13-runtime-observability-01.md` | **W13 运行时观测决策**：四级 Span 命名取代 `llm.call`、agent loop 接进 HTTP、C1–C10 合规结论 |
+| `docs/adr/adr-w14-framework-boundary-01.md` | **W14 框架/产品边界决策**：业务语义归 `apps/*`，框架只给机制；`AgentRuntime` 可注入三件套、`/v1/agent/tasks` 长任务复用队列；C1–C10 合规结论 |
 | `desgin/Observability & Eval.md` | **上位纲领**：域内红线、判分口径、裁决顺序、设计合规检查 |
 | `desgin/eval-evolution-design.md` | 评测演进路线 P0–P3、现状盘点与验收（§9.4 记 W13 边界） |
 | `desgin/OpenTelemetry.md` | 目标态架构与引入检查单；**四级 Span 语义 / Events / 采样 / 批量已在轻量 Span 上落地**，OTel SDK / Collector / W3C / spanmetrics 仍未引入 |

@@ -29,7 +29,9 @@ from ..llm.types import Message, MessageRole
 from .long_term import MemoryItem
 
 __all__ = [
+    "DEFAULT_EXTRACT_SPEC",
     "EXTRACT_MAX_ITEMS",
+    "ExtractionSpec",
     "MemoryExtractor",
     "parse_extraction",
 ]
@@ -40,24 +42,24 @@ _LOG = logging.getLogger("agent_framework.memory.extract")
 # 撑爆（同一个 key 写 20 条近似值，冲突闸会把前 19 条全部顶替一遍）。
 EXTRACT_MAX_ITEMS = 5
 
-# 允许的 key 白名单。extract 输出别的 key 直接丢弃：受控词表让
-# recall 端的 prompt 注入稳定（不用处理任意 key 的语义）。
-KNOWN_KEYS = frozenset({"brand_tone", "forbidden_words", "past_topics"})
-
-_EXTRACT_PROMPT = """从下面的对话记录中提取值得长期记住的品牌工作偏好。
+# 提取策略：key 词表是**场景语义**，由上层注入；框架只保留格式与信任级规则。
+# 这不是"以后再参数化"：品牌 key 写死在框架里，客服/科研 agent 一接入就会
+# 把偏好提取到完全不适用的类名里——通用底座不该知道业务方记什么。
+#
+# 词表约束仍然有价值：受控 key 让 recall 端的 prompt 注入稳定，不用处理
+# 任意 key 的语义。只是"哪组词"归上层决定，框架默认不预设任何业务 key。
+_EXTRACT_PROMPT_TEMPLATE = """从下面的对话记录中提取值得长期记住的信息。
 只输出 JSON 数组，不要输出其他文字。
 
 每条格式：
-{"key": "...", "value": "...", "confidence": 0.0,
- "evidence_role": "user|assistant|tool", "evidence": "..."}
+{{"key": "...", "value": "...", "confidence": 0.0,
+ "evidence_role": "user|assistant|tool", "evidence": "..."}}
 
 规则：
-- key 只能取：brand_tone（品牌调性）、forbidden_words（禁用词）、past_topics（历史选题）
-- key 的边界必须守住（同一个 key 的新值会顶替旧值，归错类等于把对的删掉）：
-  * brand_tone 只收"品牌整体语气/人设"（如 专业克制、年轻活泼）；
-    写作手法（句长、标点、排版）不是调性，**不要归到 brand_tone**
-  * forbidden_words 只收具体的词或固定表述（如「最」「第一」「最好用」）
-  * past_topics 只收做过的选题/内容主题
+- key 只能取：{keys}
+- key 的边界必须守住：同一个 key 的新值会顶替旧值，归错类等于把对的删掉。
+  各 key 的具体边界见下方「场景规则」。
+{scene_rules}
 - 一次提取里同一个 key 最多一条，取信息量最大的那条
 - value 用一句短语概括，保留用户的原始用词
 - confidence 0–1：用户明确说"记住/以后要/不要"给 0.9 以上；从对话推断给 0.5–0.7
@@ -66,6 +68,28 @@ _EXTRACT_PROMPT = """从下面的对话记录中提取值得长期记住的品�
 
 对话记录：
 """
+
+
+@dataclass(frozen=True)
+class ExtractionSpec:
+    """提取策略：**框架给格式与信任级，上层给 key 词表与边界**。
+
+    - `keys`: 允许的 key 集合。空集合 = 不过滤（通用场景，调用方自行校验）；
+    - `scene_rules`: 追加到 prompt 的场景说明，描述各 key 该收什么、不收什么。
+      框架不解释它的语义，只原样插入——这是产品知识，不该由框架维护。
+    """
+
+    keys: frozenset[str] = frozenset()
+    scene_rules: str = ""
+
+    def render_prompt(self) -> str:
+        key_text = "、".join(sorted(self.keys)) if self.keys else "任意 key（由调用方校验）"
+        rules = f"\n场景规则：\n{self.scene_rules}\n" if self.scene_rules else ""
+        return _EXTRACT_PROMPT_TEMPLATE.format(keys=key_text, scene_rules=rules)
+
+
+# 框架默认：无业务 key。上层（如 growth_agent）用自己的 spec 显式覆盖。
+DEFAULT_EXTRACT_SPEC = ExtractionSpec()
 
 # "记住：xxx" 这类显式指令的识别。confirmed_by_user 的唯一来源——
 # 不用 LLM 判断（它会把"看起来像偏好"都标成显式），用字面模式。
@@ -102,10 +126,13 @@ class ExtractionResult:
 
 
 def parse_extraction(
-    raw: str, *, source_session: str
+    raw: str, *, source_session: str, spec: ExtractionSpec = DEFAULT_EXTRACT_SPEC
 ) -> list[MemoryItem]:
     """把 LLM 输出解析成候选。**不抛异常**：坏输出记日志返回空——
-    提取失败损失的只是"这次没记住"，抛异常损失的是整个回答链路。"""
+    提取失败损失的只是"这次没记住"，抛异常损失的是整个回答链路。
+
+    `spec.keys` 为空时不过滤 key，由调用方决定如何校验。
+    """
     text = (raw or "").strip()
     # 容错两类常见包装：```json ... ``` 与前后闲话。
     if text.startswith("```"):
@@ -130,7 +157,9 @@ def parse_extraction(
             continue
         key = str(entry.get("key", ""))
         value = str(entry.get("value", ""))
-        if key not in KNOWN_KEYS or not value.strip():
+        if spec.keys and key not in spec.keys:
+            continue
+        if not value.strip():
             continue
         try:
             confidence = float(entry.get("confidence", 0.0))
@@ -164,12 +193,16 @@ class MemoryExtractor:
         self,
         gateway: LLMGateway,
         *,
+        spec: ExtractionSpec = DEFAULT_EXTRACT_SPEC,
         max_items: int = EXTRACT_MAX_ITEMS,
         max_tokens: int = 500,
+        task: str = "chat",
     ) -> None:
         self._gateway = gateway
+        self._spec = spec
         self._max_items = max_items
         self._max_tokens = max_tokens
+        self._task = task
 
     async def extract(
         self, messages: Sequence[Message], *, source_session: str
@@ -178,11 +211,11 @@ class MemoryExtractor:
         if not transcript:
             return ExtractionResult(candidates=(), parsed=True)
 
-        prompt = f"{_EXTRACT_PROMPT}{transcript}"
+        prompt = f"{self._spec.render_prompt()}{transcript}"
         alias = self._gateway.catalog.routes["cheap"].primary
         call = ChatCall(
             messages=[Message(role=MessageRole.USER, content=prompt)],
-            task="chat",
+            task=self._task,
             model=alias,
             opts={"max_tokens": self._max_tokens, "temperature": 0.0},
         )
@@ -193,7 +226,9 @@ class MemoryExtractor:
             return ExtractionResult(candidates=(), parsed=False)
 
         raw = outcome.response.text or ""
-        items = parse_extraction(raw, source_session=source_session)[: self._max_items]
+        items = parse_extraction(raw, source_session=source_session, spec=self._spec)[
+            : self._max_items
+        ]
         usage = getattr(outcome.response, "usage", None)
         return ExtractionResult(
             candidates=tuple(items),

@@ -75,48 +75,58 @@ class FetchUpstream(Protocol):
 # 离线桩：确定性、不联网
 # --------------------------------------------------------------------------- #
 
-# 一个极小的"语料"：只为了让离线链路有东西可返回。**不要**拿它当评测语料
-# （那是 evals/golden 的职责），它只是让 `demo` 与单测不需要网络。
+# 一个极小的**中性**语料：只让 demo 与单测不需要网络，不表达任何行业语义。
+# 行业 stub（增长/营销等）属于产品，由上层注入自己的 index/pages——
+# 框架内置业务语料会让"换个 agent 场景"还得先删框架里的样例。
+# 关键词只是**匹配模式**（沿用历史查询词，避免测试与 demo 全部改一遍），
+# 返回的标题/摘要/正文一律中性——业务语料属于上层，不属于框架。
 _STUB_INDEX: tuple[tuple[str, tuple[SearchHit, ...]], ...] = (
     (
         "增长",
         (
-            SearchHit("2026 年 B2B 内容营销基准报告", "https://example.com/b2b-content-bench-2026",
-                      "样本 480 家企业：内容营销预算占市场预算 28%，线索转化周期中位数 94 天。", 1),
-            SearchHit("增长实验的样本量陷阱", "https://example.com/growth-sample-size",
-                      "A/B 实验在转化率低于 3% 时需要每组至少 1.2 万样本才有 80% 功效。", 2),
+            SearchHit(
+                "示例文档一",
+                "https://example.com/doc-1",
+                "这是一条用于离线链路自检的示例结果，不代表任何真实业务结论。",
+                1,
+            ),
+            SearchHit(
+                "示例文档二",
+                "https://example.com/doc-2",
+                "第二条示例结果：工具调用链路正常时应当返回这样的结构。",
+                2,
+            ),
         ),
     ),
     (
         "AI",
         (
-            SearchHit("生成式 AI 在营销中的落地现状", "https://example.com/genai-marketing-2026",
-                      "调研 312 家团队：67% 已用于文案初稿，仅 19% 用于投放决策。", 1),
+            SearchHit(
+                "示例文档三",
+                "https://example.com/doc-3",
+                "第三条示例结果：用于验证单条命中的渲染路径。",
+                1,
+            ),
         ),
     ),
 )
 
 _STUB_PAGES: dict[str, FetchedPage] = {
-    "https://example.com/b2b-content-bench-2026": FetchedPage(
-        url="https://example.com/b2b-content-bench-2026",
+    "https://example.com/doc-1": FetchedPage(
+        url="https://example.com/doc-1",
         status=200,
-        title="2026 年 B2B 内容营销基准报告",
+        title="示例文档一",
         text=(
-            "样本量 480 家企业，覆盖 SaaS / 制造 / 专业服务三个行业。\n"
-            "内容营销预算占市场预算 28%（2025 年为 24%）。\n"
-            "线索转化周期中位数 94 天，同比延长 11 天。\n"
-            "68% 的受访团队表示「内容产量」是最大瓶颈，而不是「内容质量」。"
+            "这是一段用于离线链路自检的示例正文。\n"
+            "它不包含行业知识、真实数据或业务结论。\n"
+            "需要真实语料时，上层应注入自己的 FetchUpstream。"
         ),
     ),
-    "https://example.com/growth-sample-size": FetchedPage(
-        url="https://example.com/growth-sample-size",
+    "https://example.com/doc-2": FetchedPage(
+        url="https://example.com/doc-2",
         status=200,
-        title="增长实验的样本量陷阱",
-        text=(
-            "基线转化率 3%、最小可检测提升 10%（相对）时，\n"
-            "每组需要约 1.2 万样本才能达到 80% 功效。\n"
-            "样本不足时看到的「显著提升」多数是回归到均值。"
-        ),
+        title="示例文档二",
+        text="第二条示例正文：验证抓取结果的截断与渲染路径。",
     ),
 }
 

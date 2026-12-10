@@ -3,6 +3,7 @@
 > **层级与现状**（路径均为仓库根相对）：上位约束 `desgin/Observability & Eval.md`（域内纲领，红线与判分口径以它为准）；落地路线 `desgin/eval-evolution-design.md`；目标态 `desgin/OpenTelemetry.md`。
 > **本文是「离线评测链路当前代码事实」的唯一入口**：脚本、函数名、命令、产物、退出码按代码逐个核对；`docs/w3/`、`docs/w4/`、`docs/adr/` 下的历史文档保留当时的行号与命令输出，是设计动机与决策记录，不逐字对齐当前实现。
 > **运行时观测是另一条链**（W13 / `ADR-W13-01`）：四级 Span 树、Span Events、按 trace 采样与非阻塞批量的当前事实见 `docs/adr/adr-w13-runtime-observability-01.md` 决策表与 `desgin/OpenTelemetry.md` §0 状态表；代码落点是 `semantics.py`（唯一口径表）、`tracing.py` / `observability.py`、`exporters/pipeline.py` / `langfuse.py`、`server/middleware.py` / `agent_runtime.py` / `routes_agent.py`，以及 `packages/agent_framework/tests/w13/`。本文不覆盖这些模块。
+> **框架/产品边界与执行内核是第三条链**（W14 / `ADR-W14-01`）：业务语义归 `apps/*`（如 `growth_agent/memory.py` 的 `GROWTH_EXTRACT_SPEC`），框架 `packages/agent_framework` 只给机制；`AgentRuntime` 可注入 clients / principal / session_store，长任务由 `/v1/agent/tasks` 复用同一队列。当前事实见 `docs/adr/adr-w14-framework-boundary-01.md` 与 `packages/agent_framework/tests/w14/`。本文不覆盖这些模块。
 > 面向：想知道「`make eval` 到底跑了什么」的人。所有函数名、调用顺序、退出码都是按当前代码逐个读出来的（`evals/scripts/w3/`、`evals/scripts/w4/`、`Makefile`），不是按设计文档推演。读设计动机请配合 `docs/notes/reading-guide.md` §一。
 
 ## 0. 一句话定位

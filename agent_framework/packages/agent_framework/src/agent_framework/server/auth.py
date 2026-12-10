@@ -136,9 +136,7 @@ def parse_api_keys(raw: str) -> tuple[_KeyEntry, ...]:
             if not name.strip():
                 raise ValueError(f"API_KEYS 条目缺少 subject：{mask_secret(key)}=")
             subject = name.strip()
-            groups = frozenset(
-                part.strip() for part in group_part.split("|") if part.strip()
-            )
+            groups = frozenset(part.strip() for part in group_part.split("|") if part.strip())
 
         entries.append(_KeyEntry(key=key, principal=Principal(subject_id=subject, groups=groups)))
 
@@ -151,6 +149,7 @@ class APIKeyAuth:
 
     entries: tuple[_KeyEntry, ...] = ()
     public_paths: frozenset[str] = field(default=PUBLIC_PATHS)
+    realm: str = "agent-framework"
 
     @classmethod
     def from_settings(cls, settings: Settings) -> APIKeyAuth:
@@ -161,7 +160,7 @@ class APIKeyAuth:
             # 开了鉴权却没有 key：这是配置错误，不是"允许所有"。
             # 往"开放"方向失败的安全配置是最坏的一种默认值。
             raise ValueError("AUTH_MODE=key 但 API_KEYS 为空；启动被拒绝")
-        return cls(entries=entries)
+        return cls(entries=entries, realm=settings.auth_realm)
 
     @property
     def enabled(self) -> bool:
@@ -214,11 +213,7 @@ class _AuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
-        if (
-            not self._auth.enabled
-            or path in self._auth.public_paths
-            or request.method == "OPTIONS"
-        ):
+        if not self._auth.enabled or path in self._auth.public_paths or request.method == "OPTIONS":
             return await call_next(request)
 
         try:
@@ -229,7 +224,7 @@ class _AuthMiddleware(BaseHTTPMiddleware):
                 status_code=exc.status,
                 # 401 必须带 WWW-Authenticate，否则客户端库不会提示补凭据
                 # （curl / fetch 都靠它决定要不要走认证流程）。
-                headers={"WWW-Authenticate": 'Bearer realm="growth-agent"'},
+                headers={"WWW-Authenticate": f'Bearer realm="{self._auth.realm}"'},
             )
 
         # 身份只放 `request.state`：下游（工具链路要 ACL）从这里取，

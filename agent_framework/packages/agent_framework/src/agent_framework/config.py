@@ -428,6 +428,8 @@ class Settings(BaseSettings):
     # 默认 off 而不是 key：本地起服务与跑测试不该先准备一个 key 文件，
     # 而"默认开着但没配 key"会逼所有人去配一个用不上的密钥。
     auth_mode: Literal["off", "key"] = "off"
+    # 401 的 WWW-Authenticate realm：**服务名由部署方决定**，框架不内置产品名。
+    auth_realm: str = "agent-framework"
     # 格式 `key=subject:group1|group2`，逗号分隔；`=` 右边可省。
     # 只以字符串存、由 `server/auth.py` 解析：密钥格式是**鉴权模块的知识**，
     # 放进 Settings 会让配置层也懂一套认证语义。

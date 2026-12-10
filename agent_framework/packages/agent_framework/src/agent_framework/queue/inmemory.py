@@ -19,7 +19,6 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
-from ..llm.client import ChatCall
 from ..llm.errors import LLMError, ServerBusyError, TaskNotFoundError, error_code_for
 from ..observability import request_scope, run_scope, trace_scope
 from ..semantics import A_AGENT_NAME, A_FINISH_REASON, AGENT_RUN, SpanKind
@@ -56,7 +55,7 @@ class InMemoryTaskQueue:
 
         self._pending: asyncio.Queue[str] = asyncio.Queue(maxsize=max_size)
         self._records: dict[str, TaskRecord] = {}
-        self._calls: dict[str, ChatCall] = {}
+        self._calls: dict[str, Any] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._start_guard = asyncio.Lock()
         self._closed = False
@@ -93,7 +92,7 @@ class InMemoryTaskQueue:
 
     async def enqueue(
         self,
-        call: ChatCall,
+        call: Any,
         *,
         request_id: str | None = None,
         trace_id: str | None = None,
@@ -143,9 +142,7 @@ class InMemoryTaskQueue:
         record = self._records.get(task_id)
 
         if record is None:
-            raise TaskNotFoundError(
-                f"未知 task_id '{task_id}'：可能已过期或不属于当前实例"
-            )
+            raise TaskNotFoundError(f"未知 task_id '{task_id}'：可能已过期或不属于当前实例")
 
         return record
 
