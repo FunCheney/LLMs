@@ -119,16 +119,26 @@ def _exporter(recorder: _Recorder, **kwargs: Any) -> LangfuseExporter:
 
 
 def _batch(recorder: _Recorder) -> list[dict[str, Any]]:
+    """W16：legacy batch events 已换成 OTLP `resourceSpans`。"""
+
     assert recorder.bodies, "exporter 没有发出请求"
-    return recorder.bodies[0]["batch"]
+    return [
+        item
+        for resource in recorder.bodies[0]["resourceSpans"]
+        for scope in resource.get("scopeSpans", [])
+        for item in scope.get("spans", [])
+    ]
 
 
 def _span_bodies(recorder: _Recorder) -> dict[str, dict[str, Any]]:
-    return {
-        item["body"]["id"]: item["body"]
-        for item in _batch(recorder)
-        if item["type"] == "span-create"
-    }
+    """按项目内的 span_id（写进 attribute）索引，OTLP spanId 是 hex。"""
+
+    return {_value(item, "agent_framework.span_id"): item for item in _batch(recorder)}
+
+
+def _value(span: dict[str, Any], key: str) -> Any:
+    wrapped = {item["key"]: item["value"] for item in span.get("attributes", [])}[key]
+    return next(iter(wrapped.values()))
 
 
 # --------------------------------------------------------------------------- #
@@ -182,15 +192,9 @@ async def test_pipeline_keeps_error_and_slow_traces_at_zero_ratio() -> None:
         collector, sample_ratio=0.0, slow_threshold_ms=100.0, flush_interval_s=60.0
     )
 
-    await pipeline.export(
-        [_span(trace_id="err", span_id="e", parent=None, status="error")]
-    )
-    await pipeline.export(
-        [_span(trace_id="slow", span_id="s", parent=None, latency_ms=500.0)]
-    )
-    await pipeline.export(
-        [_span(trace_id="ok", span_id="o", parent=None, latency_ms=1.0)]
-    )
+    await pipeline.export([_span(trace_id="err", span_id="e", parent=None, status="error")])
+    await pipeline.export([_span(trace_id="slow", span_id="s", parent=None, latency_ms=500.0)])
+    await pipeline.export([_span(trace_id="ok", span_id="o", parent=None, latency_ms=1.0)])
     await pipeline.flush()
 
     assert {item.trace_id for item in collector.all_spans} == {"err", "slow"}
@@ -247,10 +251,7 @@ async def test_pipeline_bounded_queue_drops_oldest() -> None:
             name=AGENT_RUN,
             kind=SpanKind.AGENT,
         ),
-        *[
-            _span(trace_id="q", span_id=f"s{index}", parent="s0")
-            for index in range(1, 5)
-        ],
+        *[_span(trace_id="q", span_id=f"s{index}", parent="s0") for index in range(1, 5)],
     ]
     await pipeline.export(group)
 
@@ -265,9 +266,7 @@ async def test_pipeline_export_never_awaits_network() -> None:
     pipeline = TracePipeline(collector, sample_ratio=1.0, flush_interval_s=0.0)
 
     started = time.perf_counter()
-    await pipeline.export(
-        [_span(span_id="root", parent=None, name=AGENT_RUN, kind=SpanKind.AGENT)]
-    )
+    await pipeline.export([_span(span_id="root", parent=None, name=AGENT_RUN, kind=SpanKind.AGENT)])
     elapsed = time.perf_counter() - started
 
     assert elapsed < 0.05, f"export 阻塞了主链路 {elapsed:.3f}s"
@@ -288,9 +287,7 @@ async def test_pipeline_aggregates_run_metrics_on_root() -> None:
         kind=SpanKind.AGENT,
         latency_ms=42.0,
     )
-    step = _span(
-        span_id="step", parent="root", name=step_name(1), kind=SpanKind.AGENT
-    )
+    step = _span(span_id="step", parent="root", name=step_name(1), kind=SpanKind.AGENT)
     tool = _span(
         span_id="tool",
         parent="step",
@@ -320,9 +317,7 @@ async def test_pipeline_aggregates_run_metrics_on_root() -> None:
 async def test_pipeline_aclose_drains_and_closes_delegate() -> None:
     collector = _Collector()
     pipeline = TracePipeline(collector, sample_ratio=1.0, flush_interval_s=60.0)
-    await pipeline.export(
-        [_span(span_id="root", parent=None, name=AGENT_RUN, kind=SpanKind.AGENT)]
-    )
+    await pipeline.export([_span(span_id="root", parent=None, name=AGENT_RUN, kind=SpanKind.AGENT)])
     await pipeline.aclose()
 
     assert collector.closed is True
@@ -345,12 +340,8 @@ async def test_build_pipeline_wires_settings_to_sampling() -> None:
     collector = _Collector()
     pipeline = build_pipeline(settings, delegate=collector)
 
-    await pipeline.export(
-        [_span(trace_id="fast", span_id="f", parent=None, latency_ms=1.0)]
-    )
-    await pipeline.export(
-        [_span(trace_id="slow", span_id="s", parent=None, latency_ms=500.0)]
-    )
+    await pipeline.export([_span(trace_id="fast", span_id="f", parent=None, latency_ms=1.0)])
+    await pipeline.export([_span(trace_id="slow", span_id="s", parent=None, latency_ms=500.0)])
     await pipeline.flush()
 
     assert {item.trace_id for item in collector.all_spans} == {"slow"}
@@ -394,12 +385,13 @@ async def test_langfuse_maps_observation_type_and_events() -> None:
     )
 
     bodies = _span_bodies(recorder)
-    assert bodies["root"]["metadata"][LANGFUSE_OBSERVATION_TYPE] == "agent"
-    assert bodies["gen"]["metadata"][LANGFUSE_OBSERVATION_TYPE] == "generation"
-    assert bodies["tool"]["metadata"][LANGFUSE_OBSERVATION_TYPE] == "tool"
-    events = bodies["gen"]["metadata"]["span.events"]
+    assert _value(bodies["root"], LANGFUSE_OBSERVATION_TYPE) == "agent"
+    assert _value(bodies["gen"], LANGFUSE_OBSERVATION_TYPE) == "generation"
+    assert _value(bodies["tool"], LANGFUSE_OBSERVATION_TYPE) == "tool"
+    # W16：Span Events 走 OTLP 原生 events[]，不再塞进 metadata。
+    events = bodies["gen"]["events"]
     assert events[0]["name"] == EVENT_FIRST_TOKEN
-    assert events[0]["attributes"] == {"latency_ms": 12.5}
+    assert _value(events[0], "latency_ms") == 12.5
 
 
 async def test_langfuse_trace_metadata_has_subject_and_run_aggregates() -> None:
@@ -422,15 +414,15 @@ async def test_langfuse_trace_metadata_has_subject_and_run_aggregates() -> None:
     )
     await exporter.export([root])
 
-    trace = next(
-        item["body"] for item in _batch(recorder) if item["type"] == "trace-create"
-    )
-    assert trace["name"] == AGENT_RUN
-    assert trace["metadata"][A_SESSION_ID] == "sess_1"
-    assert trace["metadata"][A_USER_ID] == "user_1"
-    assert trace["metadata"][A_TENANT_ID] == "tenant_1"
-    assert trace["metadata"][A_TOTAL_STEPS] == 3
-    assert trace["metadata"][A_FINISH_REASON] == "completed"
+    # W16：v4 observations-first，trace 级维度复制到每个 span；
+    # root 的 name 通过 langfuse.trace.name 下发。
+    body = _span_bodies(recorder)["root"]
+    assert _value(body, "langfuse.trace.name") == AGENT_RUN
+    assert _value(body, "langfuse.session.id") == "sess_1"
+    assert _value(body, "langfuse.user.id") == "user_1"
+    assert _value(body, A_TENANT_ID) == "tenant_1"
+    assert _value(body, "langfuse.trace.metadata.agent.total_steps") == "3"
+    assert _value(body, "langfuse.trace.metadata.agent.finish_reason") == "completed"
 
 
 async def test_langfuse_fingerprints_ai_content_by_default() -> None:
@@ -451,14 +443,12 @@ async def test_langfuse_fingerprints_ai_content_by_default() -> None:
     )
 
     body = _span_bodies(recorder)["gen"]
-    payload = json.dumps(body, ensure_ascii=False)
-    assert "input" not in body
-    assert "output" not in body
+    attrs = {item["key"]: next(iter(item["value"].values())) for item in body["attributes"]}
+    payload = json.dumps(attrs, ensure_ascii=False)
     assert "用户的隐私输入" not in payload
-    assert body["metadata"][LANGFUSE_OBSERVATION_INPUT]["len"] == len(
-        "用户的隐私输入"
-    )
-    assert "sha256" in body["metadata"]["arguments"]
+    assert "模型回答正文" not in payload
+    assert json.loads(attrs[LANGFUSE_OBSERVATION_INPUT])["len"] == len("用户的隐私输入")
+    assert "sha256" in json.loads(attrs["arguments"])
 
 
 async def test_langfuse_capture_content_opt_in_writes_input_output() -> None:
@@ -478,8 +468,8 @@ async def test_langfuse_capture_content_opt_in_writes_input_output() -> None:
     )
 
     body = _span_bodies(recorder)["gen"]
-    assert body["input"] == "hello"
-    assert body["output"] == "world"
+    assert _value(body, LANGFUSE_OBSERVATION_INPUT) == "hello"
+    assert _value(body, LANGFUSE_OBSERVATION_OUTPUT) == "world"
 
 
 async def test_build_exporter_honours_settings_capture_content() -> None:
@@ -503,7 +493,7 @@ async def test_build_exporter_honours_settings_capture_content() -> None:
             )
         ]
     )
-    assert _span_bodies(recorder)["gen"]["input"] == "hello"
+    assert _value(_span_bodies(recorder)["gen"], LANGFUSE_OBSERVATION_INPUT) == "hello"
 
     recorder_off = _Recorder()
     settings_off = _settings(
@@ -522,5 +512,6 @@ async def test_build_exporter_honours_settings_capture_content() -> None:
         ]
     )
     body_off = _span_bodies(recorder_off)["gen2"]
-    assert "input" not in body_off
-    assert body_off["metadata"][LANGFUSE_OBSERVATION_INPUT]["len"] == 5
+    attrs_off = {item["key"]: next(iter(item["value"].values())) for item in body_off["attributes"]}
+    assert LANGFUSE_OBSERVATION_INPUT in attrs_off
+    assert json.loads(attrs_off[LANGFUSE_OBSERVATION_INPUT])["len"] == 5

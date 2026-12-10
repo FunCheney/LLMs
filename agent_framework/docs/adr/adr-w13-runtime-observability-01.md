@@ -115,6 +115,16 @@ Collector 侧的脱敏 / 尾部采样 / 大载荷卸载 / spanmetrics 仍是 `Op
 - **`span()` 签名**：为过 mypy 把控制参数与动态属性分离，新增 `attributes: dict[str, Any] | None` 参数（直接 kwargs 仍由 `**extra` 接住），8 处 `**{...}` 改为 `attributes={...}`；`OBSERVATION_TYPE` 的 key 类型由 `dict[SpanKind, str]` 对齐为 `dict[str, str]`（`Span.kind` 是 str）。接口语义未变。
 - **口径唯一性**：`LEGACY_NAMES` 只给旧报告读；`tests/w13/` 用 `semantics.py` 常量断言，历史文档里的 `llm.call` / `request` / `task.step` 按 L3 规则保留当时事实并加「已被取代」注。
 
+### 2026-W50 追加：Langfuse v4 端点迁移（W16）
+
+真机验证时发现：Langfuse Cloud 于 **2026-11-16** 关闭了旧 `/api/public/ingestion`（trace/span/generation 事件），任何写入返回 `410 Gone`，只保留 score 事件。这是外部平台升级，不是本设计口径变更。处置：
+
+- `exporters/langfuse.py` 的出口从 legacy ingestion 改为 **OTLP/HTTP** `/api/public/otel/v1/traces`，带 `x-langfuse-ingestion-version: 4` 实时摄取头；每个 `Span` 映射成一个完整、不可变的 OTLP span（不重复导出同一 ID 去"更新"）。
+- ④ 的 `langfuse.observation.type`、⑥ 的 Span Events 与 root metadata 口径**不变**：语义类型仍走 `semantics.OBSERVATION_TYPE`；Events 从 `metadata["span.events"]` 改走 OTLP 原生 `events[]`（同一份数据、更标准的载体）；session / user / tenant / run 聚合按 v4 observations-first 要求**复制到每个 span** 的 `langfuse.*` 属性，避免子节点上查不到。
+- 四条 W3 约束（缺 key → Noop、失败自禁用、默认不采正文、不引 SDK）**一字未改**：仍然只用 httpx 发一个 POST，不引 `langfuse` SDK 也不引 OTel SDK。决策 5 继续成立。
+- `TracePipeline` 的按 trace 尾部采样、非阻塞批量、有界队列在这一层之下，不受出口变更影响；上层埋点一行未动。
+- 配置侧注意：`Settings` 读的是 `LANGFUSE_HOST`（无前缀、字段名大写即 env 名），写成 `LANGFUSE_BASE_URL` 会被静默忽略并退回默认 EU 区；US 区须显式填 `https://us.cloud.langfuse.com`。
+
 ---
 
 > **阅读顺序**：`desgin/Observability & Eval.md` §6 → 本文 → `desgin/OpenTelemetry.md` §0（运行时观测现状）与 `docs/notes/w3-w4-call-chains.md`（评测链路当前事实）→ `docs/adr/adr-w3-trace-backend-04.md`（历史决策与隐私边界）。

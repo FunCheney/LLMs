@@ -115,6 +115,7 @@ atexit flush，在 pytest 里很难收干净（`PytestUnraisableExceptionWarning
 - 四级 Span 语义**已成为当前实现名**（`agent.run` / `agent.step.{index}` / `gen_ai.chat` / `tool.execute.{name}`），`llm.call` 退为历史名；采集时序见 `desgin/Observability & Eval.md` §3.1，唯一口径表见 `semantics.py`。
 - **决策 1 的「Span 字段一个字不改」条款被 `adr-w13-runtime-observability-01.md` 决策 1 取代**：`Span` 增加 `kind` / `events` / `sampled` 字段与 `add_event()`，原因是上位文档 §3.1 四级语义与 §3.2 Span Events 必须落地。决策 2（缺 key 降级）、3（失败自禁用）、4（默认不采正文）、5（不引 SDK）继续有效，一字未改。
 - 本文字段映射表与 review 清单里的 `llm.call` / `request` 是**当时的名字**，按 L3 规则保留，不再代表当前实现；真机验证项应改看 `gen_ai.chat`。
+- **决策 5「不引 `langfuse` SDK」继续成立，但"调用地址"已变**：Langfuse Cloud 于 2026-11-16 关闭 legacy `/api/public/ingestion`（返回 410）。`exporters/langfuse.py` 改为用 httpx 直接 POST 到 OTLP/HTTP `/api/public/otel/v1/traces` + `x-langfuse-ingestion-version: 4`，把每个 Span 映射成完整 OTLP span；不引 SDK 的理由（后台线程、全局状态、pytest 收不干净）一字未变，只是从"legacy 事件批"换成"OTLP span 批"。详见 `adr-w13-runtime-observability-01.md` §2026-W50 追加。
 
 ---
 

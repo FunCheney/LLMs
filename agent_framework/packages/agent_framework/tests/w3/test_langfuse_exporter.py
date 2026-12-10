@@ -8,9 +8,10 @@
 
 全程用 `httpx.MockTransport`，不打真实网络。
 
-W13：Span 名统一取 `semantics.py` 的四级命名，`llm.call` / `request` 退为
-`LEGACY_NAMES` 里的历史名。W13 新增的语义映射（observation.type / events /
-root metadata）另见 `tests/w13/`，本文件只守 W3 定下的三条降级与隐私纪律。
+W16：Langfuse Cloud 下线了 legacy ingestion（410），exporter 改走 OTLP/HTTP
+`/api/public/otel/v1/traces`。断言跟着改为校验 OTLP JSON（resourceSpans /
+spanId / parentSpanId / attributes），但三条纪律一条没松。
+W13 的四级命名仍取 `semantics.py`，语义映射另见 `tests/w13/`。
 """
 
 from __future__ import annotations
@@ -71,7 +72,7 @@ class _Recorder:
 
             self.bodies.append(json.loads(request.content))
 
-            return httpx.Response(self._status, json={"successes": []})
+            return httpx.Response(self._status, json={})
 
         return httpx.MockTransport(handler)
 
@@ -84,6 +85,27 @@ def _exporter(recorder: _Recorder, **kwargs: Any) -> LangfuseExporter:
         transport=recorder.transport(),
         **kwargs,
     )
+
+
+def _spans(recorder: _Recorder) -> list[dict[str, Any]]:
+    """把 OTLP payload 摊平成 span 列表。"""
+
+    assert recorder.bodies, "exporter 没有发出请求"
+    return [
+        item
+        for resource in recorder.bodies[0]["resourceSpans"]
+        for scope in resource.get("scopeSpans", [])
+        for item in scope.get("spans", [])
+    ]
+
+
+def _attrs(span: dict[str, Any]) -> dict[str, Any]:
+    return {item["key"]: item["value"] for item in span.get("attributes", [])}
+
+
+def _value(span: dict[str, Any], key: str) -> Any:
+    wrapped = _attrs(span)[key]
+    return next(iter(wrapped.values()))
 
 
 # --------------------------------------------------------------------------- #
@@ -100,9 +122,7 @@ def test_build_exporter_without_keys_returns_noop() -> None:
 def test_build_exporter_with_partial_keys_returns_noop() -> None:
     """只配了 public key（常见的手滑）也要降级，不能带着空密钥去请求。"""
 
-    exporter = build_exporter(
-        _settings(langfuse_public_key=SecretStr("pk-lf-test"))
-    )
+    exporter = build_exporter(_settings(langfuse_public_key=SecretStr("pk-lf-test")))
 
     assert isinstance(exporter, NoopExporter)
 
@@ -176,16 +196,14 @@ async def test_payload_groups_spans_by_trace() -> None:
         ]
     )
 
-    batch = recorder.bodies[0]["batch"]
-    traces = [item for item in batch if item["type"] == "trace-create"]
-    spans = [item for item in batch if item["type"] == "span-create"]
-
-    assert {item["body"]["id"] for item in traces} == {"trace_a", "trace_b"}
+    spans = _spans(recorder)
     assert len(spans) == 3
+    assert {_value(span, "agent_framework.trace_id") for span in spans} == {"trace_a", "trace_b"}
+    assert len({span["traceId"] for span in spans}) == 2
 
 
 async def test_span_tree_keeps_parent_link() -> None:
-    """`parent_span_id` 必须原样映射到 `parentObservationId`，否则树上全是孤儿。"""
+    """`parent_span_id` 必须映射成 OTLP `parentSpanId`，否则树上全是孤儿。"""
 
     recorder = _Recorder()
     exporter = _exporter(recorder)
@@ -202,17 +220,13 @@ async def test_span_tree_keeps_parent_link() -> None:
         ]
     )
 
-    spans = {
-        item["body"]["id"]: item["body"]
-        for item in recorder.bodies[0]["batch"]
-        if item["type"] == "span-create"
-    }
-
-    assert spans["span_1"]["parentObservationId"] is None
-    assert spans["span_2"]["parentObservationId"] == "span_1"
+    spans = _spans(recorder)
+    by_internal_id = {_value(span, "agent_framework.span_id"): span for span in spans}
+    assert "parentSpanId" not in by_internal_id["span_1"]
+    assert by_internal_id["span_2"]["parentSpanId"] == by_internal_id["span_1"]["spanId"]
 
 
-async def test_error_span_is_exported_as_error_level() -> None:
+async def test_error_span_is_exported_as_error_status() -> None:
     """失败 span 必须留在 trace 里——W2 的 `finally export` 就是为这条。"""
 
     recorder = _Recorder()
@@ -220,10 +234,7 @@ async def test_error_span_is_exported_as_error_level() -> None:
 
     await exporter.export([_span(status="error", name=GEN_AI_CHAT)])
 
-    span_body = next(
-        item["body"] for item in recorder.bodies[0]["batch"] if item["type"] == "span-create"
-    )
-    assert span_body["level"] == "ERROR"
+    assert _spans(recorder)[0]["status"]["code"] == "STATUS_CODE_ERROR"
 
 
 async def test_authorization_header_is_basic_auth() -> None:
@@ -236,6 +247,19 @@ async def test_authorization_header_is_basic_auth() -> None:
     assert header.startswith("Basic ")
     decoded = base64.b64decode(header.removeprefix("Basic ")).decode()
     assert decoded == "pk-lf-test:sk-lf-test"
+
+
+async def test_uses_otlp_endpoint_with_v4_header() -> None:
+    """W16：旧 ingestion 端点 410 后必须走 OTLP + v4 实时摄取头。"""
+
+    recorder = _Recorder()
+    exporter = _exporter(recorder)
+
+    await exporter.export([_span()])
+
+    request = recorder.requests[0]
+    assert str(request.url) == "https://langfuse.test/api/public/otel/v1/traces"
+    assert request.headers["x-langfuse-ingestion-version"] == "4"
 
 
 # --------------------------------------------------------------------------- #
@@ -252,16 +276,13 @@ async def test_prompt_content_is_hashed_not_uploaded() -> None:
 
     await exporter.export([_span(attributes={"prompt_content": secret})])
 
-    metadata = next(
-        item["body"]["metadata"]
-        for item in recorder.bodies[0]["batch"]
-        if item["type"] == "span-create"
-    )
-    payload = json.dumps(metadata, ensure_ascii=False)
+    span_body = _spans(recorder)[0]
+    payload = json.dumps(span_body, ensure_ascii=False)
 
     assert secret not in payload
-    assert metadata["prompt_content"]["len"] == len(secret)
-    assert "sha256" in metadata["prompt_content"]
+    fingerprint = json.loads(_value(span_body, "prompt_content"))
+    assert fingerprint["len"] == len(secret)
+    assert "sha256" in fingerprint
 
 
 async def test_non_content_attributes_pass_through() -> None:
@@ -270,18 +291,12 @@ async def test_non_content_attributes_pass_through() -> None:
     recorder = _Recorder()
     exporter = _exporter(recorder)
 
-    await exporter.export(
-        [_span(attributes={"model": "qwen3.8-flash", "prompt_tokens": 58})]
-    )
+    await exporter.export([_span(attributes={"model": "qwen3.8-flash", "prompt_tokens": 58})])
 
-    metadata = next(
-        item["body"]["metadata"]
-        for item in recorder.bodies[0]["batch"]
-        if item["type"] == "span-create"
-    )
-
-    assert metadata["model"] == "qwen3.8-flash"
-    assert metadata["prompt_tokens"] == 58
+    span_body = _spans(recorder)[0]
+    assert _value(span_body, "model") == "qwen3.8-flash"
+    # OTLP JSON 的 int64 是字符串
+    assert _value(span_body, "prompt_tokens") == "58"
 
 
 async def test_long_strings_are_fingerprinted() -> None:
@@ -293,13 +308,8 @@ async def test_long_strings_are_fingerprinted() -> None:
 
     await exporter.export([_span(attributes={"note": long_text})])
 
-    metadata = next(
-        item["body"]["metadata"]
-        for item in recorder.bodies[0]["batch"]
-        if item["type"] == "span-create"
-    )
-
-    assert metadata["note"]["len"] == 300
+    fingerprint = json.loads(_value(_spans(recorder)[0], "note"))
+    assert fingerprint["len"] == 300
 
 
 async def test_capture_content_opt_in_keeps_raw_text() -> None:
@@ -310,13 +320,7 @@ async def test_capture_content_opt_in_keeps_raw_text() -> None:
 
     await exporter.export([_span(attributes={"prompt_content": "hello"})])
 
-    metadata = next(
-        item["body"]["metadata"]
-        for item in recorder.bodies[0]["batch"]
-        if item["type"] == "span-create"
-    )
-
-    assert metadata["prompt_content"] == "hello"
+    assert _value(_spans(recorder)[0], "prompt_content") == "hello"
 
 
 # --------------------------------------------------------------------------- #
@@ -332,21 +336,16 @@ async def test_span_context_exports_through_configured_exporter() -> None:
     previous = configure_exporter(exporter)
 
     try:
-        async with span(
-            GEN_AI_CHAT, kind=SpanKind.GENERATION, model="qwen3.8-flash"
-        ) as item:
+        async with span(GEN_AI_CHAT, kind=SpanKind.GENERATION, model="qwen3.8-flash") as item:
             trace_id = item.trace_id
     finally:
         configure_exporter(previous if isinstance(previous, LangfuseExporter) else None)
 
-    assert recorder.bodies, "span() 没有把 span 交给 exporter"
-    bodies = recorder.bodies[0]["batch"]
-    trace_ids = [item["body"].get("id") for item in bodies if item["type"] == "trace-create"]
-
-    assert trace_id in trace_ids
+    spans = _spans(recorder)
+    assert {_value(item, "agent_framework.trace_id") for item in spans} == {trace_id}
 
 
-@pytest.mark.parametrize("bad_status", [400, 401, 429])
+@pytest.mark.parametrize("bad_status", [400, 401, 429, 410])
 async def test_http_4xx_also_degrades_instead_of_raising(bad_status: int) -> None:
     recorder = _Recorder(status=bad_status)
     exporter = _exporter(recorder)
