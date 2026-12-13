@@ -28,11 +28,11 @@ from agent_framework.bootstrap import build_gateway, build_limiter
 from agent_framework.exporters import build_pipeline
 from agent_framework.llm.client import LLMGateway
 from agent_framework.observability import configure_logging
-from agent_framework.prompts import bind_observability
 from agent_framework.queue.base import TaskQueue
 from agent_framework.queue.inmemory import InMemoryTaskQueue
 from agent_framework.resilience.concurrency import ConcurrencyLimiter
-from agent_framework.server.agent_runtime import AgentRuntime, build_agent_runtime
+from agent_framework.server.agent_runtime import AgentRuntime
+from agent_framework.server.composition import build_runtime_stack
 from agent_framework.server.errors import install_error_handlers
 from agent_framework.server.middleware import RequestIDMiddleware
 from agent_framework.server.routes_agent import router as agent_router
@@ -40,7 +40,6 @@ from agent_framework.server.routes_chat import router as chat_router
 from agent_framework.server.routes_task import make_task_handler
 from agent_framework.server.routes_task import router as task_router
 from agent_framework.session.base import SessionStore
-from agent_framework.session.factory import build_session_store
 from agent_framework.tracing import TraceExporter, configure_exporter
 
 
@@ -55,10 +54,8 @@ def create_app(
 ) -> FastAPI:
     # 应用边界才配日志：库本身不擅自改宿主的 logging 配置。
     configure_logging()
-    # 同理在边界注册 prompt 版本：之后这条进程产出的每条 RequestLog 都带
-    # `prompt_versions`，一条 trace 四跳内能查到"当时跑的是哪版 prompt"。
-    # 资产缺失时它只留 warning 不阻断启动——服务先能跑，事故时再补资产。
-    bind_observability()
+    # W16：prompt 绑定也移到装配根，和 skill / 护栏 / session 一次性装齐。
+    # 这里不再单独调 bind_observability——两处调用会让"哪份版本生效"没有唯一答案。
 
     resolved_gateway = gateway if gateway is not None else build_gateway()
     settings = resolved_gateway.settings
@@ -93,14 +90,17 @@ def create_app(
     # 启动时只做结构校验，不建 adapter（懒加载）；测试可直接注入替身。
     app.state.gateway = resolved_gateway
     app.state.exporter = resolved_exporter
-    app.state.session_store = session_store or build_session_store(settings)
     app.state.limiter = limiter or build_limiter(resolved_gateway.catalog, settings)
 
-    # W13：让生产进程真的有 agent loop 宿主，四级树里的 step / tool 两层才不是纸面结构。
-    # W14：把 session_store 注入执行内核——传了 session_id 的多轮运行才有历史。
-    resolved_agent_runtime = agent_runtime or build_agent_runtime(
-        resolved_gateway, session_store=app.state.session_store
+    # W16：一份装配根产出 session store 与执行内核（含唯一注册表、审批门、护栏）。
+    # 显式注入的 session_store / agent_runtime 仍有最高优先级，测试替身不受影响。
+    stack = build_runtime_stack(
+        resolved_gateway, settings=settings, session_store=session_store
     )
+    app.state.stack = stack
+    app.state.checkpoint = stack.checkpoint
+    app.state.session_store = stack.session_store
+    resolved_agent_runtime = agent_runtime if agent_runtime is not None else stack.agent_runtime
     app.state.agent_runtime = resolved_agent_runtime
 
     # W14：队列 handler 按载荷分发——ChatCall 走 W2 的一次模型调用，

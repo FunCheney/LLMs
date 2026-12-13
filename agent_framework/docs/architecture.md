@@ -336,7 +336,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 - ❌ RAG / 记忆 / Skills → **W5–W8 已落地**：`retrieval/`、`knowledge/`、`memory/`、`skills/`
 - ❌ 我方 API 鉴权 → **W10 已落地**：`server/auth.py`
 - ❌ 语义缓存、熔断器 → **W11 已落地**：`resilience/semantic_cache.py`、`resilience/circuit_breaker.py`
-- ❌ 流式取消/断点续传 → 部分落地：`runtime/resume.py` 提供恢复能力；完整 cancel 语义仍未实现
+- ❌ 流式取消/断点续传 → **W17 已落地**：`runtime/checkpoint.py` 把事件流投影进 `Run`，`/v1/agent/run?stream=true` 推 SSE，`POST /v1/agent/runs/{id}/cancel` 软取消（见 `adr-w17-checkpoint-streaming-01`）
 - ❌ LangChain / LangGraph / 任何 Agent 框架 → LangGraph 作为**可选变体**落地：`multi_agent/langgraph_variant.py`，主链路不依赖
 - ❌ `/v1/chat` 走 Temporal → **仍未越界**：流式走直连，`workflow/` 只有接口缝，长任务未接 Temporal
 - ❌ 多模态、图片、文件 → **仍未实现**：仅在 `Capability` 中预留 `VISION`，`ContentBlock` 保留扩展位
@@ -353,6 +353,9 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 工具执行 / Skill / MCP | `skills/`，消费 `ToolCall` | W8 | 已落地（含 MCP `servers/`） |
 | Trace 上报 Langfuse | `exporters/` 挂同一条 `RequestLog` | W3 | 已落地（`exporters/langfuse.py`） |
 | 记忆与知识库 | 编排层注入 context，契约不变 | W5–W7 | 已落地（`memory/` + `retrieval/` + `knowledge/`） |
+| HITL / 四层护栏接 agent loop | `StepRunner` 审批门 + `AgentRuntime.run()` 包护栏 | W15 | 已落地（注入式，默认不设防；见 `adr-w15-agent-guardrails-01`） |
+| 统一装配根（prompt/skill/护栏/session 一次装齐） | `server/composition.py` 的 `RuntimeStack` | W16 | 已落地（唯一注册表 / 审批门 / 行为监控；见 `adr-w16-composition-root-01`） |
+| Checkpoint 与流式事件 | `runtime/checkpoint.py` 的 `AgentEvent` + `RunProjector`；SSE 与 run 管理端点 | W17 | 已落地（续跑跳过已完成步、软取消；见 `adr-w17-checkpoint-streaming-01`） |
 
 ---
 
@@ -363,7 +366,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 类型 | 命名规则 | 数量 | 说明 |
 |---|---|---|---|
 | 架构级 | `adr-arch-NN-<slug>.md` | 5 | 编号 `ADR-ARCH-01~05`，横跨 W1–W12，与下表 12 条编号**无关** |
-| 周内 | `adr-wN-<slug>-NN.md` | 13 | W2–W12 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
+| 周内 | `adr-wN-<slug>-NN.md` | 18 | W2–W17 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
 
 注意文件名末尾的 `NN` 与**正文自称的决策编号**不是一回事，是三套独立的编号：
 

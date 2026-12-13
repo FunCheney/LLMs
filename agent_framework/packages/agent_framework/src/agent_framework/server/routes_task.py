@@ -114,6 +114,14 @@ class AgentTaskRequest(BaseModel):
         max_length=64,
         pattern=r"^[A-Za-z0-9_-]{1,64}$",
     )
+    run_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+        description="断点 id；配合 resume=true 续跑",
+    )
+    resume: bool = False
 
 
 @router.post("/v1/agent/tasks", status_code=202)
@@ -136,6 +144,8 @@ async def submit_agent_task(body: AgentTaskRequest, request: Request) -> JSONRes
             session_id=body.session_id,
             max_steps=body.max_steps,
             principal=principal,
+            run_id=body.run_id,
+            resume=body.resume,
         ),
         request_id=current_request_id(),
         trace_id=current_trace_id(),

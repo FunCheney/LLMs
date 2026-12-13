@@ -32,6 +32,9 @@ class AgentCall:
     session_id: str | None = None
     max_steps: int | None = None
     principal: Principal | None = None
+    # W17：断点 id。传了且 store 里有记录时按续跑语义跳过已完成步。
+    run_id: str | None = None
+    resume: bool = False
 
 
 TaskCall = ChatCall | AgentCall
@@ -48,8 +51,11 @@ def make_agent_task_handler(runtime: AgentRuntime) -> TaskHandler:
             session_id=call.session_id,
             max_steps=call.max_steps,
             principal=call.principal,
+            run_id=call.run_id,
+            resume=call.resume,
         )
         return {
+            "run_id": result.run_id,
             "status": result.status,
             "stop_reason": result.stop_reason,
             "answer": result.answer,

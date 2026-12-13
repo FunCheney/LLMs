@@ -33,6 +33,12 @@ agent loop 时真实用到的符号。公共 API 审计（`evals/scripts/w12/api
 `router` 名字虽短，但它是 `routes_agent` 那个 `APIRouter` 实例的**原名**；
 产品侧写 `from agent_framework.server import router as agent_router`，
 一处 alias 就把「哪个 router」说清楚了。
+
+## W16 补的装配根
+
+`RuntimeStack` / `build_runtime_stack` 让框架与产品都从同一处拿注册表、审批门、
+护栏与 session store。放在 `server` 而不是顶层：这是「怎么把服务装起来」的
+入口语义，和 `create_app` 同一层，不进顶层起步面。
 """
 
 from .agent_runtime import AgentRuntime, build_agent_runtime
@@ -45,6 +51,7 @@ from .auth import (
     install_api_key_auth,
     parse_api_keys,
 )
+from .composition import RuntimeStack, build_runtime_stack
 from .errors import error_body, install_error_handlers
 from .middleware import RequestIDMiddleware
 from .routes_agent import router
@@ -56,7 +63,9 @@ __all__ = [
     "AgentRuntime",
     "AuthError",
     "RequestIDMiddleware",
+    "RuntimeStack",
     "build_agent_runtime",
+    "build_runtime_stack",
     "create_app",
     "error_body",
     "install_api_key_auth",

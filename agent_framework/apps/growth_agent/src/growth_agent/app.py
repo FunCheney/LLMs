@@ -35,11 +35,9 @@ from agent_framework import (
 from agent_framework import __version__ as framework_version
 from agent_framework.exporters import build_pipeline
 from agent_framework.llm import LLMGateway
-from agent_framework.prompts import bind_observability
-from agent_framework.runtime import register_prompt_modules
 from agent_framework.server import (
     RequestIDMiddleware,
-    build_agent_runtime,
+    build_runtime_stack,
     install_api_key_auth,
     install_error_handlers,
 )
@@ -77,19 +75,6 @@ def create_app(
     # 产品应用同样要配：否则本进程里的 RequestLog 会被静默丢弃，
     # 表现为"框架说它记了日志，产品侧一条都查不到"。
     configure_logging()
-    # prompt 版本同样在边界注册。产品侧现在只有 judge 那份是外置资产，
-    # 其余还拼在代码里（由 `assets.prompt_versions()` 以 `module:` 前缀记录），
-    # 所以这里注册表可能只有一条——**一条也是对的，空表才是错的**。
-    bind_observability()
-    # 本产品仍有三个 prompt 拼在代码里；把它们登记进资产快照。
-    # 框架不认识产品模块名，注册发生在应用边界（通用底座不内置业务模块）。
-    register_prompt_modules(
-        (
-            "growth_agent.answer",
-            "growth_agent.pipeline.seo",
-            "growth_agent.pipeline.style",
-        )
-    )
 
     resolved_settings = settings or Settings()
     resolved_gateway = gateway if gateway is not None else build_gateway(resolved_settings)
@@ -97,6 +82,18 @@ def create_app(
     # 本进程产出的 span 全部落到 NoopExporter，表现为"框架说记了，产品侧查不到"。
     resolved_exporter = build_pipeline(resolved_settings)
     configure_exporter(resolved_exporter)
+
+    # W16：prompt / skill / 护栏 / session 一次性装齐。产品只声明自己的内联
+    # prompt 模块（框架不认识业务模块名），其余共享实例都由装配根持有。
+    stack = build_runtime_stack(
+        resolved_gateway,
+        settings=resolved_settings,
+        prompt_modules=(
+            "growth_agent.answer",
+            "growth_agent.pipeline.seo",
+            "growth_agent.pipeline.style",
+        ),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -114,12 +111,16 @@ def create_app(
 
     app.state.gateway = resolved_gateway
     app.state.exporter = resolved_exporter
-    # W13：产品侧也挂上 agent loop，四级树在 8100 端口的进程里同样成立。
-    # W14：三件套的注入点在这里——框架只给默认只读 stub / 匿名主体 / 无状态；
-    # 产品要接真工具或带会话，就传 clients / principal / session_store。
-    # 当前 growth-agent 的主力链路是 /v1/answer（自带 W7 记忆），agent loop
-    # 保持只读默认，故此处不注入——"没注入"本身就是最小权限的正确状态。
-    app.state.agent_runtime = build_agent_runtime(resolved_gateway)
+    app.state.stack = stack
+    # W17：断点存储也从装配根取，/v1/agent/runs/{id} 才能查同一份状态。
+    app.state.checkpoint = stack.checkpoint
+    # W13/W14：agent loop 走装配根产出的执行内核：默认只读 stub + 匿名主体，
+    # 但注册表 / 审批门 / 护栏 / session store 与工具面是同一批实例。
+    # W15 的 HITL 与四层护栏因此在这条链路上默认生效（不另建 gate）。
+    app.state.agent_runtime = stack.agent_runtime
+    app.state.session_store = stack.session_store
+    # W10 的护栏编排器不再单独建：从装配根取，共享审批门与行为监控。
+    app.state.guardrails = stack.guardrail
     app.state.settings = resolved_settings
     # 惰性装配用。Lock 在没有运行中的事件循环时也能构造（3.10+）。
     app.state.rag_lock = asyncio.Lock()

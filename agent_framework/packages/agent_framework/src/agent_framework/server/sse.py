@@ -18,6 +18,7 @@ import json
 from typing import Any
 
 from ..llm.types import StreamEvent
+from ..runtime.checkpoint import AgentEvent, as_event_payload
 
 SSE_HEADERS: dict[str, str] = {
     "Cache-Control": "no-cache",
@@ -42,6 +43,20 @@ def encode_event(event: StreamEvent, *, request_id: str) -> str:
 
     body = {"type": event.type.value, "request_id": request_id or "-", **payload}
 
+    return (
+        f"event: {event.type.value}\n"
+        f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
+    )
+
+
+def encode_agent_event(event: AgentEvent, *, request_id: str) -> str:
+    """agent 层事件 → SSE 帧。帧规矩与模型层完全一致，只是事件名不带 `text_delta`。
+
+    `run_id` 随每帧下发：客户端断线重连后能拿它去 `GET /v1/agent/runs/{id}`
+    对账，而不是只看半截流猜发生了什么。
+    """
+
+    body = {"request_id": request_id or "-", **as_event_payload(event)}
     return (
         f"event: {event.type.value}\n"
         f"data: {json.dumps(body, ensure_ascii=False)}\n\n"

@@ -35,6 +35,7 @@ from agent_framework.guardrails import (
     BehaviorMonitor,
 )
 from agent_framework.retrieval import Principal
+from agent_framework.server import RuntimeStack
 from agent_framework.skills import (
     ActionRuntime,
     AuditLog,
@@ -106,8 +107,19 @@ class ToolRuntime:
         （W11 接真 MCP stdio 时在这里关子进程）。"""
 
 
-def build_tool_runtime(settings: Settings, *, gateway: Any = None) -> ToolRuntime:
-    """按 Settings 装配。`gateway` 当前未用，占位给 W9 的执行循环。"""
+def build_tool_runtime(
+    settings: Settings,
+    *,
+    gateway: Any = None,
+    stack: RuntimeStack | None = None,
+) -> ToolRuntime:
+    """按 Settings 装配。`gateway` 当前未用，占位给 W9 的执行循环。
+
+    W16：`stack` 给了就不自己建注册表 / 审批门 / 行为监控——这三样和执行内核
+    必须共享同一实例，否则 `/v1/tools` 看到的 Skill 与 agent loop 能做的不一致，
+    且审批会在两个 gate 里各挂一条 pending。不传 `stack` 时维持 W8 的独立装配，
+    测试与离线脚本不必先建一整套进程组件。
+    """
     if settings.tools != "governed":
         raise ConfigError(
             f"工具链路未开启（TOOLS={settings.tools}）。要启用设 TOOLS=governed。"
@@ -133,18 +145,22 @@ def build_tool_runtime(settings: Settings, *, gateway: Any = None) -> ToolRuntim
         "workspace": workspace.client(timeout_s=settings.tools_command_timeout_s + 5),
     }
 
-    registry = SkillRegistry()
-    skills_dir = settings.tools_skills_dir.strip()
-    if skills_dir:
-        loaded = registry.discover([item for item in _split(skills_dir)])
-        logger.info("已加载外部 Skill：%s", [spec.name for spec in loaded])
+    registry = stack.registry if stack is not None else SkillRegistry()
+    if stack is None:
+        # 装配根已经扫过 tools_skills_dir；这里不再扫第二遍，否则同名 Skill
+        # 会先被判重再被记进 errors，热重载列表里出现假故障。
+        skills_dir = settings.tools_skills_dir.strip()
+        if skills_dir:
+            loaded = registry.discover([item for item in _split(skills_dir)])
+            logger.info("已加载外部 Skill：%s", [spec.name for spec in loaded])
 
     audit = AuditLog()
     # W10：审批门。`PermissionGuard(approver=...)` 之后，W8 的
     # "irreversible → pending" 就接到了真通道上——但**默认仍然是 pending**，
     # 因为人还没批。这条接线不会让任何动作自动放行。
-    approvals = ApprovalGate()
-    behavior = BehaviorMonitor()
+    # W16：门与行为监控来自装配根时，审批端点与 agent loop 看到同一份状态。
+    approvals = stack.approvals if stack is not None else ApprovalGate()
+    behavior = stack.behavior if stack is not None else BehaviorMonitor()
     executor = SkillExecutor(
         registry=registry,
         clients=clients,

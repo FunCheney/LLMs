@@ -31,9 +31,16 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
+from ..guardrails.hitl import ApprovalGate, ApprovalRequest, ApprovalRequired
 from ..llm.types import ToolCall
 from ..retrieval.acl import Principal
 from ..retrieval.context_assemble import estimate_tokens
+from ..runtime.checkpoint import (
+    AgentEvent,
+    AgentEventSink,
+    AgentEventType,
+    step_key,
+)
 from ..skills.executor import SkillExecutor, ToolExecution
 from .controls import (
     OWNER_CODE,
@@ -335,6 +342,8 @@ class TaskResult:
     trace: RunTrace = field(default_factory=RunTrace)
     steps_done: int = 0
     steps_total: int = 0
+    # W17：断点 id。没有 checkpoint 时为空串，老响应体一个字段都不多。
+    run_id: str = ""
 
     @property
     def ok(self) -> bool:
@@ -347,7 +356,7 @@ class TaskResult:
         return self.status in {STATUS_COMPLETED, STATUS_PARTIAL} and bool(self.answer.strip())
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "task": self.task,
             "status": self.status,
             "stop_reason": self.stop_reason,
@@ -356,6 +365,9 @@ class TaskResult:
             "detail": self.detail,
             "trace": self.trace.as_dict(),
         }
+        if self.run_id:
+            payload["run_id"] = self.run_id
+        return payload
 
 
 # --------------------------------------------------------------------------- #
@@ -423,6 +435,9 @@ class StepRunner:
         principal: Principal | None = None,
         stage: str = "research",
         controls: ControlMatrix | None = None,
+        approval: ApprovalGate | None = None,
+        events: AgentEventSink | None = None,
+        replay: frozenset[str] | None = None,
     ) -> None:
         self._executor = executor
         self._principal = principal
@@ -430,11 +445,22 @@ class StepRunner:
         self._controls = controls or matrix()
         self._controls.assert_code_owned("是否越过权限")
         self._controls.assert_code_owned("工具是否可见")
+        # W15：审批门。None = 无审批通道，保持 W13/W14 基线；一旦注入，
+        # dangerous 工具在**执行之前**必须过门（未批抛 ApprovalRequired）。
+        self._approval = approval
+        # W17：事件出口与续跑跳过集合。两者默认 None/空集，W13–W16 行为零变化。
+        self._events = events
+        self._replay = replay or frozenset()
         self._seq = 0
 
     @property
     def executor(self) -> SkillExecutor:
         return self._executor
+
+    def bind_events(self, sink: AgentEventSink) -> None:
+        """构造后补事件出口。与 `PlannerBase.bind_events` 成对。"""
+
+        self._events = sink
 
     def visible_tools(self) -> tuple[str, ...]:
         """当前可见面。规划器在**提议之前**就据此裁剪，而不是等执行被拒。
@@ -494,15 +520,100 @@ class StepRunner:
             name=decision.tool,
             arguments=dict(decision.arguments),
         )
+        digest = args_digest(call.arguments)
+
+        # W17：续跑跳过。已完成步按 (tool, args_digest) 命中就返回一条
+        # replayed 记录，不碰 executor——副作用和账单都不重复。放在审批之前：
+        # 已经批过并做完的步，不该因为它"dangerous"再问人一次。
+        if step_key(decision.tool, digest) in self._replay:
+            await self._emit(
+                AgentEvent(
+                    type=AgentEventType.STEP_REPLAYED,
+                    step_id=step_id,
+                    tool=decision.tool,
+                    status="replayed",
+                    text="已完成步，续跑不重做",
+                    data={"args_digest": digest},
+                )
+            )
+            return (
+                StepRecord(
+                    index=self._seq,
+                    step_id=step_id,
+                    tool=decision.tool,
+                    args_digest=digest,
+                    status="ok",
+                    replayed=True,
+                    observation="[checkpoint] 已完成步，续跑跳过",
+                ),
+                None,
+            )
+
+        # W15：审批门（唯一执行出口上的最后一道）。放在 executor 之前而不是
+        # 之后——审批后又调一次才发现不可见/没权限，等于让人批了一件根本执行
+        # 不了的事。这里只问 gate"要不要批 / 批了没"，权限与可见面仍归
+        # executor 的五道门，两处不重复判定。
+        approval_id = ""
+        if self._approval is not None:
+            skill = self._executor.registry.get(decision.tool)
+            if skill is not None:
+                request: ApprovalRequest | None
+                try:
+                    request = await self._approval.guard_execute(
+                        skill,
+                        call.arguments,
+                        summary=f"agent 步骤 {step_id or self._seq}：{call.name}",
+                    )
+                except ApprovalRequired as exc:
+                    # W17：把"需要人批"推给前端与断点。事件里只带 id 和摘要，
+                    # 不携带参数原文（审批页自己从 gate 取，避免两处副本）。
+                    await self._emit(
+                        AgentEvent(
+                            type=AgentEventType.APPROVAL_REQUIRED,
+                            step_id=step_id,
+                            tool=decision.tool,
+                            status="pending",
+                            text=exc.request.summary,
+                            data={"approval_id": exc.request.id, "args_digest": digest},
+                        )
+                    )
+                    raise
+                if request is not None:
+                    approval_id = request.id
+
+        # 审批通过后才发 tool_started：断点上于是能区分"在等人"与"工具在跑"。
+        await self._emit(
+            AgentEvent(
+                type=AgentEventType.TOOL_STARTED,
+                step_id=step_id,
+                tool=decision.tool,
+                status="running",
+                data={"args_digest": digest},
+            )
+        )
         execution: ToolExecution = await self._executor.execute(
-            call, principal=self._principal, stage=self._stage
+            call,
+            principal=self._principal,
+            stage=self._stage,
+            approval=approval_id,
+        )
+        status = "ok" if execution.ok else ("denied" if execution.code in _DENIED else "error")
+        await self._emit(
+            AgentEvent(
+                type=AgentEventType.TOOL_FINISHED,
+                step_id=step_id,
+                tool=decision.tool,
+                status=status,
+                text=execution.code,
+                data={"args_digest": digest},
+            )
         )
         record = StepRecord(
             index=self._seq,
             step_id=step_id,
             tool=decision.tool,
-            args_digest=args_digest(call.arguments),
-            status="ok" if execution.ok else ("denied" if execution.code in _DENIED else "error"),
+            args_digest=digest,
+            status=status,
             code="" if execution.ok else execution.code,
             tokens=estimate_tokens(_text_of(execution)) + decision.tokens,
             replayed=bool(execution.outcome and execution.outcome.replayed),
@@ -510,6 +621,12 @@ class StepRunner:
         )
         payload = execution.outcome.payload if execution.outcome else None
         return record, payload
+
+    async def _emit(self, event: AgentEvent) -> None:
+        """事件出口。没有 sink 时连对象都不构造——热路径上不做无用分配。"""
+
+        if self._events is not None:
+            await self._events(event)
 
 
 # 这几类码说明"我们自己的门挡住了"，不是对方系统坏了。
@@ -619,8 +736,12 @@ class PlannerBase:
         budget: AutonomyBudget | None = None,
         clock: Any = time.monotonic,
         observation_window: int = 8,
+        events: AgentEventSink | None = None,
     ) -> None:
         self._reasoner = reasoner
+        # W17：事件出口。规划器构造后再绑定也可以——执行内核因此不用改
+        # `planner_factory` 的签名，自定义规划器不会因为多一个 kwarg 而炸。
+        self._events = events
         # 可为 None：D2 的 `ResearchPlanner` 把执行交给检索后端（后端自己持有
         # runner），规划器本身不直接调工具。硬塞一个用不上的 runner 会让
         # "它到底会不会执行"这件事变得含糊。
@@ -634,6 +755,13 @@ class PlannerBase:
         # 窗口给 2 和给 8，ReAct 的表现是两个东西，而论文里通常不写这个数。
         self._window = max(1, observation_window)
         self._controls = matrix()
+
+    def bind_events(self, sink: AgentEventSink) -> None:
+        """执行内核在构造后绑定事件出口。重复绑定以后一次为准。"""
+
+        self._events = sink
+        if self._runner is not None and hasattr(self._runner, "bind_events"):
+            self._runner.bind_events(sink)
 
     # -- 只读 -------------------------------------------------------------- #
 
@@ -718,6 +846,15 @@ class PlannerBase:
         if not self._controls.model_may_decide("下一步做什么"):
             raise ControlViolation(
                 "下一步做什么应由模型决定；若归代码，这就是 Workflow 不是 Planner"
+            )
+        if self._events is not None:
+            await self._events(
+                AgentEvent(
+                    type=AgentEventType.THINKING,
+                    step_id=state.step.id if state.step else "",
+                    status="thinking",
+                    text=state.step.goal if state.step else state.task,
+                )
             )
         return await self._reasoner.next_action(state)
 

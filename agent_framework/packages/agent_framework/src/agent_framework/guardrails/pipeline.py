@@ -163,11 +163,22 @@ class GuardrailPipeline:
         approval_for: tuple[Any, Mapping[str, object]] | None = None,
         scope: str = "",
         cost: float = 0.0,
+        preserve_input: bool = False,
+        cost_of: Callable[[T], float] | None = None,
     ) -> GuardedRun[T]:
-        """跑一遍。`execute` 拿到的是**已隔离**的输入，不是原文本。
+        """跑一遍。默认 `execute` 拿到**已隔离**的输入，不是原文本。
 
-        让"用隔离后的形态"成为唯一顺手的选择：想用原文本得自己闭包捕获，
-        那个动作足够显眼。
+        让"用隔离后的形态"成为唯一顺手的选择：想用原文本得显式传
+        `preserve_input=True`，那个动作足够显眼。
+
+        两个给 agent loop 的参数（W15，均向后兼容）：
+
+        - `preserve_input=True`：输入层**照常检测**（命中即 `BlockedInput`），但
+          `execute` 拿到原始 task。理由：task 是**指令**，不是待分析的数据，
+          包成 `<untrusted>` 会让 reasoner 把本次任务当成外部内容。工具返回与
+          检索块仍是数据，它们的隔离在各自的链路里做，不在这里。
+        - `cost_of`：执行后才算得出成本（多步 agent 尤其如此），传一个从结果里
+          取金额的回调，覆盖 `cost`。行为层要记的是**这次实际花了多少**。
         """
 
         if policy is not None and render is None:
@@ -207,8 +218,10 @@ class GuardrailPipeline:
         request = await self._approve(approval_for, step_into=steps, alerts=alerts, scope=scope)
 
         # ---- 3. 执行 ------------------------------------------------------ #
+        # 默认用隔离后的文本（W10 契约）。agent loop 显式要求保留原文：task 是
+        # 指令，隔离会把它变成数据；检测结论已经记在上面，没有跳过任何一层。
         try:
-            value = await execute(check.sanitized)
+            value = await execute(text if preserve_input else check.sanitized)
         except Exception as exc:
             self._note(
                 steps, GuardStep(stage=STAGE_EXECUTE, ok=False, note=type(exc).__name__)
@@ -223,8 +236,9 @@ class GuardrailPipeline:
 
         # ---- 5. 行为（只记不拦） ------------------------------------------ #
         alerts.extend(self._observe(EVENT_STEP, scope=scope))
-        if cost > 0:
-            alerts.extend(self._observe(EVENT_BUDGET_SPENT, scope=scope, value=cost))
+        spent = cost_of(value) if cost_of is not None else cost
+        if spent > 0:
+            alerts.extend(self._observe(EVENT_BUDGET_SPENT, scope=scope, value=spent))
         self._note(
             steps,
             GuardStep(

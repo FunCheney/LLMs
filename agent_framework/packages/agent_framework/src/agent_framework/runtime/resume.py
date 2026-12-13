@@ -36,7 +36,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from .model import Attempt, Run, RunState, Step, utcnow
+from .model import Attempt, Run, RunState, Step, is_terminal, utcnow
 
 __all__ = [
     "JsonRunStore",
@@ -160,6 +160,15 @@ class JsonRunStore:
 
     def exists(self, run_id: str) -> bool:
         return self.path_of(run_id).exists()
+
+    def cancel(self, run_id: str) -> Run:
+        """取消一个 run。终态不动——完成过的任务不能被改成 cancelled。"""
+
+        run = self.load(run_id)
+        if not is_terminal(run.state):
+            run.cancel(reason="api cancel")
+            self.save(run)
+        return run
 
 
 @dataclass

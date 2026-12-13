@@ -104,6 +104,10 @@ async def ensure_answerer(app: FastAPI) -> KnowledgeAnswerer:
         app.state.rag = runtime
         app.state.answerer = answerer
         app.state.memory = memory_runtime
+        # W16：记忆也是惰性组件，建好后登记到装配根的单一槽位。
+        stack = getattr(app.state, "stack", None)
+        if stack is not None:
+            stack.attach_memory(memory_runtime)
         return answerer
 
 
@@ -143,7 +147,9 @@ async def ensure_tools(app: FastAPI) -> Any:
     from growth_agent.tools import build_tool_runtime
 
     settings: Settings = app.state.settings
-    runtime = build_tool_runtime(settings)
+    # W16：复用装配根的注册表 / 审批门 / 行为监控，不在这里另建第二份。
+    stack = getattr(app.state, "stack", None)
+    runtime = build_tool_runtime(settings, stack=stack)
     app.state.tools = runtime
     return runtime
 
@@ -213,19 +219,22 @@ async def ensure_seo(app: FastAPI) -> Any:
 
 
 async def ensure_guardrails(app: FastAPI) -> Any:
-    """拿到护栏编排器（W10 D4）。**不注入 ApprovalGate**，这是个刻意的决定。
+    """拿到护栏编排器（W10 D4，W16 改为从装配根取）。
 
-    审批门已经由工具运行时持有（`ToolRuntime.approvals`，`PermissionGuard` 的
-    `approver` 就是它）。这里再建一个 `ApprovalGate`，同一个动作会在两个 gate
-    里各挂一条 pending——人被问两遍，且批了一边另一边仍拦着。
+    W10 的注释强调「这里不能再建一个 ApprovalGate」：那样同一个动作会在两个
+    gate 里各挂一条 pending，人被问两遍，且批了一边另一边仍拦着。W16 的答案
+    不是「不注入」，而是**注入同一个实例**——装配根建的 gate 同时给
+    `ToolRuntime.approvals` 与 `GuardrailPipeline`，只有一个归属点。
 
-    所以分工是：**审批的归属点在 ActionRuntime，护栏编排器只负责顺序**。
-    `/v1/article` 这条链路没有 dangerous 动作，审批层据实记为 skipped。
+    `/v1/article` 这条链路没有 dangerous 动作，调用时不传 `approval_for`，
+    审批层据实记为 skipped，行为不变。
     """
     existing = getattr(app.state, "guardrails", None)
     if existing is not None:
         return existing
 
+    # 没有装配根的裸 FastAPI（部分老测试直接构造）才回退到自建，
+    # 保持旧的调用方式可用；生产入口一定走上面的 create_app 装配根。
     from agent_framework.guardrails import GuardrailPipeline
 
     pipeline = GuardrailPipeline()
@@ -251,3 +260,11 @@ async def close_runtime(app: FastAPI) -> None:
         await runtime.aclose()
         app.state.rag = None
         app.state.answerer = None
+
+    # W16：session store 由装配根持有，也由这里收口（Redis 后端有连接池）。
+    # 用 getattr 兼容没有装配根的裸 FastAPI 测试替身。
+    stack = getattr(app.state, "stack", None)
+    session_store = getattr(stack, "session_store", None) if stack is not None else None
+    close_session = getattr(session_store, "aclose", None) if session_store is not None else None
+    if close_session is not None:
+        await close_session()
