@@ -1,6 +1,6 @@
-# 架构设计（当前实现 · W1 定基线，W2–W12 逐周落地）
+# 架构设计（当前实现 · W1 定基线，W2–W17 逐周落地）
 
-> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W12 在其上逐周扩展。
+> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W17 在其上逐周扩展。
 > 变更成本从低到高：命名 → 目录 → 数据契约 → 分层边界。因此数据契约与分层边界仍是 review 的重点。
 > 少数标注「W1 原始」的段落是历史快照，仅用于追溯决策背景；与现状不一致时以现状为准。
 
@@ -42,9 +42,13 @@ agent_framework/                         # 仓库根 = uv workspace
 │       │   │       └── _common.py
 │       │   ├── server/
 │       │   │   ├── app.py               # FastAPI 实例 + 依赖注入 + 异常处理器
-│       │   │   ├── sse.py               # StreamEvent → SSE 帧编码/解码
+│       │   │   ├── composition.py       # RuntimeStack：prompt/skill/护栏/session 统一装配
+│       │   │   ├── agent_runtime.py     # 执行内核：注入 clients/principal/护栏/断点/事件
+│       │   │   ├── agent_task.py        # AgentCall 异步任务分发
+│       │   │   ├── sse.py               # StreamEvent / AgentEvent → SSE 帧编码/解码
 │       │   │   ├── routes_chat.py       # POST /v1/chat
-│       │   │   ├── routes_task.py       # POST /v1/tasks · GET /v1/tasks/{task_id}
+│       │   │   ├── routes_task.py       # /v1/tasks · /v1/agent/tasks
+│       │   │   ├── routes_agent.py      # /v1/agent/run · /v1/agent/runs/{id}
 │       │   │   ├── auth.py / errors.py / middleware.py / schemas.py / question.md
 │       │   ├── context/                 # 预算裁剪 + ContextBuilder + 降级 / 漂移
 │       │   ├── memory/                  # 目标态记忆 + 短期状态 + 版本化 + 压缩
@@ -54,9 +58,10 @@ agent_framework/                         # 仓库根 = uv workspace
 │       │   ├── planner/                 # ReAct / Plan-Execute / ResearchPlanner
 │       │   ├── multi_agent/             # Supervisor / Handoff / SharedState（含 LangGraph 变体）
 │       │   ├── resilience/              # 并发闸门 / 熔断 / 语义缓存 / 幂等 / 降级
-│       │   ├── workflow/ / session/ / queue/ / guardrails/ / exporters/ / runtime/
+│       │   ├── workflow/ / session/ / queue/ / guardrails/ / exporters/
+│       │   ├── runtime/                 # Run 九态 / Checkpoint 投影 / 事件流 / 续跑
 │       │   └── prompts/                 # PromptRegistry：front-matter 指纹校验 / pin 解析 / 场景枚举
-│       └── tests/                       # 按周分层 w1/…w12/ + fixtures/ + conftest.py
+│       └── tests/                       # 按周分层 w1/…w17/ + fixtures/ + conftest.py
 ├── apps/
 │   └── growth_agent/                    # 产品包（dogfood 框架）
 │       ├── pyproject.toml
@@ -77,7 +82,7 @@ agent_framework/                         # 仓库根 = uv workspace
 
 **依赖方向单向**：`growth_agent → agent_framework`，框架**永不** import 产品。目前靠人工遵守，尚未接入 import-linter（W1 原文 Plan：W12 再用工具）。
 
-**服务端点**：框架侧 `/v1/chat`、`/v1/tasks`、`/v1/tasks/{task_id}`、`/health`；产品侧 `/v1/answer`、`/v1/draft`、`/v1/article`、`/v1/memory`、`/v1/tools*`、`/v1/approvals*`、`/health`。
+**服务端点**：框架侧 `/v1/chat`、`/v1/tasks`、`/v1/tasks/{task_id}`、`/v1/agent/run`（含 `stream`/`run_id`/`resume`）、`/v1/agent/tasks`、`/v1/agent/runs/{run_id}`、`POST /v1/agent/runs/{run_id}/cancel`、`/health`；产品侧 `/v1/answer`、`/v1/draft`、`/v1/article`、`/v1/memory`、`/v1/tools*`、`/v1/approvals*`、`/health`。
 
 ---
 

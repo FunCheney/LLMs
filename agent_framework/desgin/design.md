@@ -1,6 +1,6 @@
 # 如何设计一个 Agent 框架
 
-## 一、 通用底座的 6 层核心架构
+## 一、 通用底座的 7 层核心架构
 
 ### 1. 模型层抽象（Model Provider）
 * 屏蔽不同厂商的 API 差异，统一封装文本/多模态输入、流式输出、结构化输出和 Tool Calling / Function Calling 协议。
@@ -33,9 +33,9 @@
 * 生命周期钩子（Lifecycle Hooks）：在 on_run_start、before_model、after_tool、on_error、on_run_end 等节点提供拦截器，
   方便统一注入上下文、动态裁剪工具集、做输入输出合规审查（Guardrails）。
 
-* 同（Human-in-the-Loop）：把“人工审批”设计成底座的一等公民能力，遇到敏感工具调用时自动挂起状态并抛出中断事件，等外部回调确认后再继续执行。
+* 人工审批（Human-in-the-Loop）：把“人工审批”设计成底座的一等公民能力，遇到敏感工具调用时自动挂起状态并抛出中断事件，等外部回调确认后再继续执行。
 
-### 6. 可观测性、评估与安全护栏（Observability, Eval & Safety）
+### 7. 可观测性、评估与安全护栏（Observability, Eval & Safety）
 
 * 记录每一次推理、工具入参/出参、耗时、Token 消耗与失败原因，做到全链路 Trace。
   基于 OpenTelemetry 标准记录每一次运行树（Run → Step → LLM Call / Tool Call），清晰展示提示词、模型思考、工具入参出参、延迟与 Token 消耗。
