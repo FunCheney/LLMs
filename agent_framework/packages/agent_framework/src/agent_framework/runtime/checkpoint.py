@@ -42,6 +42,7 @@ __all__ = [
     "InMemoryCheckpointStore",
     "RunCancelled",
     "RunProjector",
+    "build_checkpoint_store",
     "as_event_payload",
     "event_of",
     "replay_keys",
@@ -154,6 +155,38 @@ class InMemoryCheckpointStore:
             run.cancel(reason="api cancel")
             self.save(run)
         return run
+
+
+def build_checkpoint_store(
+    backend: str = "memory", *, directory: Any = None
+) -> CheckpointStore:
+    """按配置建断点存储（W18 / P0-4）。
+
+    - `memory`（默认）：`InMemoryCheckpointStore`，进程重启即丢，W17 行为；
+    - `file`：`resume.JsonRunStore(directory)`，一 run 一 JSON 文件，进程重启后
+      凭 `run_id` 继续。它已满足 `CheckpointStore` 协议（save/load/exists/cancel），
+      这里不另造实现，只做装配——避免两套存储又漂移出两套续跑判据。
+
+    **刻意不接 W7 的 `PgCheckpointStore`**：那个类存的是记忆系统的
+    `mf_checkpoints`（图状态快照），签名是 `async save(Checkpoint)`，与本协议的
+    `save(Run)` 既不同型也不同语义。名字相近不是同一套东西，混用会让 agent run
+    的断点写进记忆表。
+
+    `backend` 拼错不静默退回内存（那会让"我以为落盘了"在重启后暴露）：直接抛
+    `ValueError`。
+    """
+    if backend == "memory":
+        return InMemoryCheckpointStore()
+    if backend == "file":
+        # 局部导入：resume.py 依赖 model，不与本模块形成顶层循环。
+        from pathlib import Path
+
+        from .resume import JsonRunStore
+
+        if directory is None:
+            raise ValueError("backend='file' 必须提供 directory")
+        return JsonRunStore(root=Path(directory))
+    raise ValueError(f"未知 checkpoint backend {backend!r}（可选 memory / file）")
 
 
 class RunCancelled(RuntimeError):

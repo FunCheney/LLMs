@@ -41,6 +41,12 @@ from ..runtime.checkpoint import (
     RunCancelled,
     RunProjector,
 )
+from ..runtime.hooks import (
+    HookPoint,
+    HookRegistry,
+    HookReport,
+    make_hook_context,
+)
 from ..semantics import A_FINISH_REASON, A_TOTAL_COST, A_TOTAL_STEPS, A_TOTAL_TOKENS
 from ..session.base import SessionStore, resolve_request_id, validate_session_id
 from ..skills.executor import SkillExecutor
@@ -88,6 +94,12 @@ class AgentRuntime:
     # checkpoint 由装配根打开；events 可单独注入给 SSE，不依赖 checkpoint。
     events: AgentEventSink | None = None
     checkpoint: CheckpointStore | None = None
+    # W18：产品注册的生命周期 hooks。默认 None = 不派发，W13–W17 行为零变化。
+    hooks: HookRegistry | None = None
+    # W18：工具并发。默认关，D5 三档对比与既有基线不变；开后仅并发无需人批的
+    # 独立步骤。自定义规划器须覆写 configure_parallel 才响应（基类是空实现）。
+    parallel_tools: bool = False
+    max_parallel: int = 4
 
     @staticmethod
     def _render_history(messages: list[Message]) -> str:
@@ -165,8 +177,22 @@ class AgentRuntime:
             ),
         )
 
+        # W18：hook 故障汇总按 run 建一份，随事件与 TaskResult 交出。
+        hook_report = HookReport()
+        if self.hooks is not None:
+            await self.hooks.emit(
+                make_hook_context(
+                    HookPoint.ON_RUN_START,
+                    run_id=resolved_run_id,
+                    task=task,
+                    subject=effective_principal.subject_id,
+                ),
+                report=hook_report,
+            )
+
         # W15：审批门注入到唯一执行出口。None 时 StepRunner 保持 W13/W14 基线。
         # W17：同一个 runner 还承接事件与续跑跳过集合。
+        # W18：hooks 注入 runner（工具点）与 planner（模型点），共享一份 report。
         runner = StepRunner(
             self.executor,
             principal=effective_principal,
@@ -174,6 +200,8 @@ class AgentRuntime:
             approval=self.approval,
             events=sink,
             replay=skip,
+            hooks=self.hooks,
+            hook_report=hook_report,
         )
         budget = AutonomyBudget(
             max_steps=max_steps or self.max_steps,
@@ -194,6 +222,13 @@ class AgentRuntime:
         # 构造后再绑定：不碰 planner_factory 的签名，自定义规划器不会被新参数炸掉。
         if sink is not None and hasattr(planner, "bind_events"):
             planner.bind_events(sink)
+        # W18：hook 同样构造后绑定；`bind_hooks` 会下传到 runner，覆盖七个点。
+        # 自定义规划器若没有该方法就跳过——模型点不被覆盖，但工具点仍生效。
+        if hasattr(planner, "bind_hooks"):
+            planner.bind_hooks(self.hooks, report=hook_report)
+        # W18：并发开关后置配置，与 hooks 同理不碰 planner_factory 签名。
+        if hasattr(planner, "configure_parallel"):
+            planner.configure_parallel(self.parallel_tools, max_parallel=self.max_parallel)
 
         try:
             if self.guardrail is None:
@@ -221,6 +256,20 @@ class AgentRuntime:
                 detail="run 已被取消；已完成步骤保留，可凭 run_id 续跑",
             )
         except Exception as exc:
+            # W18：on_error 与 hook 故障无关，是 run 本身的失败；两者都进 trace，
+            # 但 hook 失败不替代异常——异常仍原样抛给上层错误投影。
+            if self.hooks is not None:
+                await self.hooks.emit(
+                    make_hook_context(
+                        HookPoint.ON_ERROR,
+                        run_id=resolved_run_id,
+                        task=task,
+                        subject=effective_principal.subject_id,
+                        error=exc,
+                        data={"error_type": type(exc).__name__},
+                    ),
+                    report=hook_report,
+                )
             await self._emit(
                 sink,
                 AgentEvent(
@@ -233,6 +282,19 @@ class AgentRuntime:
             raise
 
         result.run_id = resolved_run_id
+        if self.hooks is not None:
+            await self.hooks.emit(
+                make_hook_context(
+                    HookPoint.ON_RUN_END,
+                    run_id=resolved_run_id,
+                    task=task,
+                    subject=effective_principal.subject_id,
+                    data={"status": result.status, "stop_reason": result.stop_reason},
+                ),
+                report=hook_report,
+            )
+        # 汇总在所有 hook 之后定稿，on_run_end 自己的失败也要能被看见。
+        result.hook_failures = tuple(hook_report.failures)
         await self._emit(
             sink,
             AgentEvent(
@@ -285,6 +347,9 @@ def build_agent_runtime(
     registry: SkillRegistry | None = None,
     events: AgentEventSink | None = None,
     checkpoint: CheckpointStore | None = None,
+    hooks: HookRegistry | None = None,
+    parallel_tools: bool = False,
+    max_parallel: int = 4,
 ) -> AgentRuntime:
     """装配默认只读运行时。
 
@@ -299,6 +364,8 @@ def build_agent_runtime(
       会把**同一个**实例传进来，避免工具面与 agent 面看到两套 Skill；
     - `events=None` → 不发 agent 层事件；`checkpoint=None` → 不落断点。
       两者都由装配根显式打开；直接调用本函数仍保持 W13–W16 行为。
+    - `hooks=None` → 不派发生命周期 hook（W18）。产品要观测七个点就传同一个
+      `HookRegistry`；hook 不能否决，拦断仍只属于护栏/审批。
 
     安全边界仍在：即使产品注入了 client，工具执行仍走 `SkillExecutor` 的五道门，
     principal 决定读写权限——框架不因为"可注入"而放弃治理。W15 起多了两道：
@@ -321,4 +388,7 @@ def build_agent_runtime(
         guardrail=guardrail,
         events=events,
         checkpoint=checkpoint,
+        hooks=hooks,
+        parallel_tools=parallel_tools,
+        max_parallel=max_parallel,
     )

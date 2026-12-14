@@ -49,8 +49,9 @@ from ..guardrails import ApprovalGate, BehaviorMonitor, GuardrailPipeline
 from ..llm.client import LLMGateway
 from ..prompts import bind_observability
 from ..retrieval.acl import Principal
-from ..runtime import InMemoryCheckpointStore, register_prompt_modules
+from ..runtime import build_checkpoint_store, register_prompt_modules
 from ..runtime.checkpoint import CheckpointStore
+from ..runtime.hooks import HookRegistry
 from ..session.base import SessionStore
 from ..session.factory import build_session_store
 from ..skills.loader import SkillRegistry
@@ -78,6 +79,8 @@ class RuntimeStack:
     session_store: SessionStore | None
     # W17：断点存储。装配根默认建一份进程内实例，产品可替换成 PG/Redis 实现。
     checkpoint: CheckpointStore
+    # W18：生命周期 hooks。产品一次性注册，工具面与 agent 面共享同一注册表。
+    hooks: HookRegistry
     agent_runtime: AgentRuntime
     # 生效的 prompt 版本（带指纹）。没有外置资产时是空字典，不伪造版本。
     prompt_versions: dict[str, str] = field(default_factory=dict)
@@ -104,6 +107,9 @@ def build_runtime_stack(
     reasoner: Any | None = None,
     planner_factory: PlannerFactory | None = None,
     checkpoint: CheckpointStore | None = None,
+    hooks: HookRegistry | None = None,
+    parallel_tools: bool | None = None,
+    max_parallel: int | None = None,
     bind_prompts: bool = True,
 ) -> RuntimeStack:
     """一次性装配。所有可选参数都是「替换默认实例」的注入口。
@@ -140,9 +146,29 @@ def build_runtime_stack(
         if session_store is not None
         else build_session_store(resolved_settings)
     )
+    # W18：断点存储按配置装配。默认 settings.agent_checkpoint_backend="memory"
+    # → 与 W17 默认一致；设 "file" 则落 JsonRunStore，进程重启后凭 run_id 续跑。
+    # 显式传 checkpoint 仍优先（测试/自定义 PG 实现的注入口）。
     resolved_checkpoint = (
-        checkpoint if checkpoint is not None else InMemoryCheckpointStore()
+        checkpoint
+        if checkpoint is not None
+        else build_checkpoint_store(
+            resolved_settings.agent_checkpoint_backend,
+            directory=resolved_settings.agent_checkpoint_dir,
+        )
     )
+    # W18：并发配置显式传参优先，否则读环境设置（默认关）。
+    resolved_parallel = (
+        resolved_settings.agent_parallel_tools
+        if parallel_tools is None
+        else parallel_tools
+    )
+    resolved_max_parallel = (
+        resolved_settings.agent_max_parallel if max_parallel is None else max_parallel
+    )
+    # W18：默认建一份空注册表——装配根上它总是一个对象，产品直接 `.register()`
+    # 即可；空注册表不派发任何回调，热路径只多一次 `is not None` 判断。
+    resolved_hooks = hooks if hooks is not None else HookRegistry()
 
     versions: dict[str, str] = {}
     if bind_prompts:
@@ -160,6 +186,9 @@ def build_runtime_stack(
         guardrail=resolved_guardrail,
         registry=resolved_registry,
         checkpoint=resolved_checkpoint,
+        hooks=resolved_hooks,
+        parallel_tools=resolved_parallel,
+        max_parallel=resolved_max_parallel,
     )
 
     return RuntimeStack(
@@ -171,6 +200,7 @@ def build_runtime_stack(
         guardrail=resolved_guardrail,
         session_store=resolved_session,
         checkpoint=resolved_checkpoint,
+        hooks=resolved_hooks,
         agent_runtime=agent_runtime,
         prompt_versions=versions,
     )

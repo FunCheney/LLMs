@@ -272,7 +272,15 @@ ACT_SYSTEM = (
     "你是执行器。给定当前步骤与已有观察，决定下一步动作。"
     "只输出 JSON：{\"action\":\"tool\",\"tool\":\"工具名\",\"arguments\":{}} 或 "
     "{\"action\":\"finish\",\"text\":\"这一步的结论\"}"
+    "\n只能从『可用工具』里选工具名；每个工具的用途看它的描述，"
+    "不要凭名字猜。"
 )
+
+# W18：工具用法的两阶段注入。目录常驻（每个工具一行 name: description），
+# 选中工具的 instructions 只在当前步骤给出时附加。两者都由代码按可见面算好，
+# 模板只负责摆放——reasoner 不认识 SkillRegistry，也不做权限判断。
+_TOOL_CATALOG_SECTION = "\n[可用工具]\n{s}\n"
+_TOOL_INSTRUCTIONS_SECTION = "\n[当前工具用法]\n{s}\n"
 
 COMPOSE_SYSTEM = (
     "你是撰写者。用已完成的观察写成结论。**没有观察支撑的话不要写进结论**，"
@@ -354,6 +362,12 @@ class LLMReasoner:
                 f"建议工具：{state.step.tool}\n已做：{list(state.done_goals)}\n"
                 f"观察：{list(state.observations)}"
             )
+        # W18：目录常驻，选中工具的 instructions 附加。脚本化/离线 reasoner
+        # 不读这些字段，行为零变化；这里只影响在线档真模型。
+        if state.tool_catalog:
+            body += _TOOL_CATALOG_SECTION.format(s=state.tool_catalog)
+        if state.tool_instructions:
+            body += _TOOL_INSTRUCTIONS_SECTION.format(s=state.tool_instructions)
         raw = await self._ask(ACT_SYSTEM, body)
         if str(raw.get("action") or "") == DECISION_FINISH:
             return Decision(

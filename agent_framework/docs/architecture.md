@@ -1,6 +1,6 @@
-# 架构设计（当前实现 · W1 定基线，W2–W17 逐周落地）
+# 架构设计（当前实现 · W1 定基线，W2–W18 逐周落地）
 
-> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W17 在其上逐周扩展。
+> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W18 在其上逐周扩展。
 > 变更成本从低到高：命名 → 目录 → 数据契约 → 分层边界。因此数据契约与分层边界仍是 review 的重点。
 > 少数标注「W1 原始」的段落是历史快照，仅用于追溯决策背景；与现状不一致时以现状为准。
 
@@ -342,6 +342,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 - ❌ 我方 API 鉴权 → **W10 已落地**：`server/auth.py`
 - ❌ 语义缓存、熔断器 → **W11 已落地**：`resilience/semantic_cache.py`、`resilience/circuit_breaker.py`
 - ❌ 流式取消/断点续传 → **W17 已落地**：`runtime/checkpoint.py` 把事件流投影进 `Run`，`/v1/agent/run?stream=true` 推 SSE，`POST /v1/agent/runs/{id}/cancel` 软取消（见 `adr-w17-checkpoint-streaming-01`）
+- ❌ P0 机制零件没接进主链路（Hooks / 工具描述 / 并发 / 持久化断点）→ **W18 已落地**：通用生命周期 Hooks（`runtime/hooks.py`）、工具用法两阶段注入（`AgentState.tool_catalog/tool_instructions`）、默认关闭的工具并发（`PlanExecutePlanner.parallel_tools`）、断点存储装配（`build_checkpoint_store`，file 后端复用 `JsonRunStore`）；见 `adr-w18-p0-mechanism-wiring-01`
 - ❌ LangChain / LangGraph / 任何 Agent 框架 → LangGraph 作为**可选变体**落地：`multi_agent/langgraph_variant.py`，主链路不依赖
 - ❌ `/v1/chat` 走 Temporal → **仍未越界**：流式走直连，`workflow/` 只有接口缝，长任务未接 Temporal
 - ❌ 多模态、图片、文件 → **仍未实现**：仅在 `Capability` 中预留 `VISION`，`ContentBlock` 保留扩展位
@@ -361,6 +362,10 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | HITL / 四层护栏接 agent loop | `StepRunner` 审批门 + `AgentRuntime.run()` 包护栏 | W15 | 已落地（注入式，默认不设防；见 `adr-w15-agent-guardrails-01`） |
 | 统一装配根（prompt/skill/护栏/session 一次装齐） | `server/composition.py` 的 `RuntimeStack` | W16 | 已落地（唯一注册表 / 审批门 / 行为监控；见 `adr-w16-composition-root-01`） |
 | Checkpoint 与流式事件 | `runtime/checkpoint.py` 的 `AgentEvent` + `RunProjector`；SSE 与 run 管理端点 | W17 | 已落地（续跑跳过已完成步、软取消；见 `adr-w17-checkpoint-streaming-01`） |
+| 通用生命周期 Hooks | `runtime/hooks.py` 的 `HookRegistry`；`StepRunner` + `PlannerBase` + `AgentRuntime` 七个点 | W18 | 已落地（观测型不否决、失败不打断；见 `adr-w18-p0-mechanism-wiring-01`） |
+| 工具描述进 agent loop | `AgentState.tool_catalog/tool_instructions`；`StepRunner.tool_catalog()/instructions_for()` | W18 | 已落地（两阶段注入、按可见面裁剪；见 `adr-w18-p0-mechanism-wiring-01`） |
+| 并发工具执行 | `PlannerBase._run_batch()` 唯一 `gather` 点；`PlanExecutePlanner.parallel_tools` | W18 | 已落地（默认关、无依赖步骤并发、需人批退回串行；见 `adr-w18-p0-mechanism-wiring-01`） |
+| Checkpoint 持久化 | `runtime.checkpoint.build_checkpoint_store`；`Settings.agent_checkpoint_backend` | W18 | 已落地（memory 默认 / file 复用 `JsonRunStore`；见 `adr-w18-p0-mechanism-wiring-01`） |
 
 ---
 
@@ -371,7 +376,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 类型 | 命名规则 | 数量 | 说明 |
 |---|---|---|---|
 | 架构级 | `adr-arch-NN-<slug>.md` | 5 | 编号 `ADR-ARCH-01~05`，横跨 W1–W12，与下表 12 条编号**无关** |
-| 周内 | `adr-wN-<slug>-NN.md` | 18 | W2–W17 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
+| 周内 | `adr-wN-<slug>-NN.md` | 19 | W2–W18 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
 
 注意文件名末尾的 `NN` 与**正文自称的决策编号**不是一回事，是三套独立的编号：
 

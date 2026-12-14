@@ -24,9 +24,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
@@ -40,6 +41,12 @@ from ..runtime.checkpoint import (
     AgentEventSink,
     AgentEventType,
     step_key,
+)
+from ..runtime.hooks import (
+    HookPoint,
+    HookRegistry,
+    HookReport,
+    make_hook_context,
 )
 from ..skills.executor import SkillExecutor, ToolExecution
 from .controls import (
@@ -344,6 +351,8 @@ class TaskResult:
     steps_total: int = 0
     # W17：断点 id。没有 checkpoint 时为空串，老响应体一个字段都不多。
     run_id: str = ""
+    # W18：hook 故障报告。没有 hook 时 ok=True 且空，as_dict 不带这个字段。
+    hook_failures: tuple[tuple[str, str, str], ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -367,6 +376,8 @@ class TaskResult:
         }
         if self.run_id:
             payload["run_id"] = self.run_id
+        if self.hook_failures:
+            payload["hook_failures"] = [list(item) for item in self.hook_failures]
         return payload
 
 
@@ -397,6 +408,12 @@ class AgentState:
     steps_used: int = 0
     tokens_left: int = 0
     visible_tools: tuple[str, ...] = ()
+    # W18：工具用法的两阶段注入。目录（name + description）对模型常驻，
+    # instructions 只对当前步骤选中的工具注入——W8 实测 instructions 全量注入
+    # 占 2778 字符 vs 目录 531 字符（19.1%），30 个工具时前者会吃掉 context。
+    # 两者都由代码按可见面算，模型只能看见"代码允许它看见的用法"。
+    tool_catalog: str = ""
+    tool_instructions: str = ""
 
 
 class Reasoner(Protocol):
@@ -438,6 +455,8 @@ class StepRunner:
         approval: ApprovalGate | None = None,
         events: AgentEventSink | None = None,
         replay: frozenset[str] | None = None,
+        hooks: HookRegistry | None = None,
+        hook_report: HookReport | None = None,
     ) -> None:
         self._executor = executor
         self._principal = principal
@@ -451,6 +470,9 @@ class StepRunner:
         # W17：事件出口与续跑跳过集合。两者默认 None/空集，W13–W16 行为零变化。
         self._events = events
         self._replay = replay or frozenset()
+        # W18：hook 注册表与故障汇总。None 时热路径不构造任何 ctx。
+        self._hooks = hooks
+        self._hook_report = hook_report
         self._seq = 0
 
     @property
@@ -461,6 +483,15 @@ class StepRunner:
         """构造后补事件出口。与 `PlannerBase.bind_events` 成对。"""
 
         self._events = sink
+
+    def bind_hooks(
+        self, hooks: HookRegistry | None, *, report: HookReport | None = None
+    ) -> None:
+        """构造后补 hook 注册表。None 表示关闭，保持 W13–W17 行为。"""
+
+        self._hooks = hooks
+        if report is not None:
+            self._hook_report = report
 
     def visible_tools(self) -> tuple[str, ...]:
         """当前可见面。规划器在**提议之前**就据此裁剪，而不是等执行被拒。
@@ -476,6 +507,38 @@ class StepRunner:
             raise ControlViolation(f"工具是否可见应由代码决定，当前矩阵是 {owner}")
         decision = self._executor.surface(principal=self._principal, stage=self._stage)
         return decision.names()
+
+    def tool_catalog(self) -> str:
+        """给模型看的**工具目录**：每个可见工具一行 `name: description`（W18）。
+
+        与 `visible_tools()` 同一可见面（代码算的），只是多带一句描述——
+        "什么时候用这个工具"最容易在名字里丢失（比如 `publish_post` 看不出
+        它负责发布而不是草稿）。用 `VisibilityDecision.describe_all()` 而不是
+        `SkillRegistry.describe_all()`：后者不过可见面，会把模型看不见的工具
+        也列进 prompt，等于用 prompt 绕过 W8 的可见面治理。
+
+        约定 `name + description` 约 20 token/个（W8 实测），30 个工具也能进
+        context；真正的 `instructions` 留给 `instructions_for()` 按选中工具注入。
+        """
+        owner = self._controls.owner_of("工具是否可见")
+        if owner != OWNER_CODE:
+            raise ControlViolation(f"工具是否可见应由代码决定，当前矩阵是 {owner}")
+        return self._executor.surface(
+            principal=self._principal, stage=self._stage
+        ).describe_all()
+
+    def instructions_for(self, tool: str) -> str:
+        """选中某个工具后才注入的正文（mission / principles / instructions）。
+
+        **先看可见面再看注册表**：调用方（模型）给出的工具名可能在可见面之外，
+        直接 `registry.instructions_of()` 会把一个模型不该用的工具的全部用法
+        喂给它——可见面治理在 prompt 侧被绕过。不可见就返回空串，不抛错：
+        规划阶段拿到一个错工具名是常见抖动，不该让整个 run 失败；执行层会在
+        `SkillExecutor` 里以 `tool_not_visible` 正式拒绝。
+        """
+        if not tool or tool not in self.visible_tools():
+            return ""
+        return self._executor.registry.instructions_of([tool])
 
     def requires_human(self, tool: str) -> bool:
         """这一步要不要人批。
@@ -591,6 +654,21 @@ class StepRunner:
                 data={"args_digest": digest},
             )
         )
+        # W18：before_tool 观测点。放在 replay 与审批之后、真正执行之前：
+        # 跳过/待批的调用不该污染"实际执行"的计数——它们的可见性由 W17 的
+        # STEP_REPLAYED / APPROVAL_REQUIRED 事件承载，hook 只对真正要执行的负责。
+        if self._hooks is not None:
+            await self._hooks.emit(
+                make_hook_context(
+                    HookPoint.BEFORE_TOOL,
+                    step_id=step_id,
+                    tool=decision.tool,
+                    subject=self._principal.subject_id if self._principal else "",
+                    decision=decision,
+                    data={"args_digest": digest, "step_index": self._seq},
+                ),
+                report=self._hook_report,
+            )
         execution: ToolExecution = await self._executor.execute(
             call,
             principal=self._principal,
@@ -620,6 +698,24 @@ class StepRunner:
             observation=_observation_of(execution),
         )
         payload = execution.outcome.payload if execution.outcome else None
+        if self._hooks is not None:
+            await self._hooks.emit(
+                make_hook_context(
+                    HookPoint.AFTER_TOOL,
+                    step_id=step_id,
+                    tool=decision.tool,
+                    subject=self._principal.subject_id if self._principal else "",
+                    decision=decision,
+                    record=record,
+                    data={
+                        "args_digest": digest,
+                        "step_index": self._seq,
+                        "status": record.status,
+                        "code": record.code,
+                    },
+                ),
+                report=self._hook_report,
+            )
         return record, payload
 
     async def _emit(self, event: AgentEvent) -> None:
@@ -737,11 +833,16 @@ class PlannerBase:
         clock: Any = time.monotonic,
         observation_window: int = 8,
         events: AgentEventSink | None = None,
+        hooks: HookRegistry | None = None,
+        hook_report: HookReport | None = None,
     ) -> None:
         self._reasoner = reasoner
         # W17：事件出口。规划器构造后再绑定也可以——执行内核因此不用改
         # `planner_factory` 的签名，自定义规划器不会因为多一个 kwarg 而炸。
         self._events = events
+        # W18：hook 注册表与故障汇总。默认 None，W13–W17 行为零变化。
+        self._hooks = hooks
+        self._hook_report = hook_report
         # 可为 None：D2 的 `ResearchPlanner` 把执行交给检索后端（后端自己持有
         # runner），规划器本身不直接调工具。硬塞一个用不上的 runner 会让
         # "它到底会不会执行"这件事变得含糊。
@@ -762,6 +863,29 @@ class PlannerBase:
         self._events = sink
         if self._runner is not None and hasattr(self._runner, "bind_events"):
             self._runner.bind_events(sink)
+
+    def bind_hooks(
+        self, hooks: HookRegistry | None, *, report: HookReport | None = None
+    ) -> None:
+        """执行内核在构造后绑定 hook；同时下传给 runner，一次绑定覆盖七个点。"""
+
+        self._hooks = hooks
+        self._hook_report = report
+        if self._runner is not None and hasattr(self._runner, "bind_hooks"):
+            self._runner.bind_hooks(hooks, report=report)
+
+    def configure_parallel(self, enabled: bool, *, max_parallel: int = 4) -> None:
+        """构造后开启/关闭工具并发（W18）。
+
+        放在基类上、用 setter 而非构造参数，是为了让 `AgentRuntime` 不必改
+        `planner_factory` 的签名——自定义规划器没有这个方法时会被 `hasattr`
+        跳过，不会被新 kwarg 炸掉。子类覆写它以真正生效。
+        """
+
+    async def _emit_hooks(self, ctx: Any) -> None:
+        """模型点派发。None 时不构造 ctx（调用方已用 `if` 短路，这里仅兜底）。"""
+        if self._hooks is not None:
+            await self._hooks.emit(ctx, report=self._hook_report)
 
     # -- 只读 -------------------------------------------------------------- #
 
@@ -798,6 +922,14 @@ class PlannerBase:
 
     def _state(self, *, task: str, step: PlanStep | None = None,
                done_goals: Sequence[str] = ()) -> AgentState:
+        # W18：目录常驻、instructions 按选中工具注入。runner 可能为 None
+        # （ResearchPlanner 把执行交给检索后端），此时两串都为空，行为不变。
+        catalog = ""
+        instructions = ""
+        if self._runner is not None:
+            catalog = self._runner.tool_catalog()
+            if step is not None and step.tool:
+                instructions = self._runner.instructions_for(step.tool)
         return AgentState(
             task=task,
             observations=self._observe(),
@@ -806,6 +938,8 @@ class PlannerBase:
             steps_used=self._meter.steps,
             tokens_left=self._meter.tokens_left,
             visible_tools=tuple(sorted(self._visible())),
+            tool_catalog=catalog,
+            tool_instructions=instructions,
         )
 
     def _record(self, record: StepRecord) -> None:
@@ -856,13 +990,116 @@ class PlannerBase:
                     text=state.step.goal if state.step else state.task,
                 )
             )
-        return await self._reasoner.next_action(state)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.BEFORE_MODEL,
+                    task=state.task,
+                    step_id=state.step.id if state.step else "",
+                    data={"phase": "next_action", "turn": self._trace.turns},
+                )
+            )
+        decision = await self._reasoner.next_action(state)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.AFTER_MODEL,
+                    task=state.task,
+                    step_id=state.step.id if state.step else "",
+                    decision=decision,
+                    data={"phase": "next_action", "turn": self._trace.turns},
+                )
+            )
+        return decision
+
+    async def _propose(self, task: str, *, max_steps: int) -> Plan:
+        """`propose_plan` 的唯一包装：两种编排共用，hook 只在一处发射。"""
+
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.BEFORE_MODEL, task=task, data={"phase": "propose_plan"}
+                )
+            )
+        plan = await self._reasoner.propose_plan(task, max_steps=max_steps)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.AFTER_MODEL,
+                    task=task,
+                    decision=plan,
+                    data={"phase": "propose_plan", "steps": len(plan.steps)},
+                )
+            )
+        return plan
+
+    async def _run_batch(
+        self, jobs: Sequence[Awaitable[StepRecord]]
+    ) -> list[StepRecord]:
+        """并发执行一批工具协程（W18，唯一 `gather` 点；默认不被调用）。
+
+        调用方（规划器）负责三件事，这里只做并发本身：
+        1. 只把**互不依赖、不需人批**的步骤做成 job——有依赖的并发会读到还没
+           产生的前驱结果，需人批的并发会同时弹多个审批框；
+        2. 预算预留：并发 N 步就是 N 个 step，超了在调用前截断；
+        3. job 按稳定顺序传入，`gather` 保证结果同序，trace 与事件才不会乱序。
+
+        接收**协程而非职责**是为了让 span / hook / checkpoint 仍由调用方按自己的
+        范式包裹：这个基类不认识 `span` / `bind_checkpoint`（那是观测层的事），
+        也不该因为加了并发就把每个规划器的埋点重写一遍。
+
+        `StepRunner._seq` 在 `await` 之前自增，单线程事件循环下无竞态；
+        但 `record.index` 反映的是**发起顺序**而非完成顺序——并发下这是预期的。
+        """
+        return list(await asyncio.gather(*jobs))
+
+    async def _replan(self, plan: Plan, failed: PlanStep) -> Plan:
+        """`replan` 的唯一包装。"""
+
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.BEFORE_MODEL,
+                    task=plan.task,
+                    step_id=failed.id,
+                    data={"phase": "replan"},
+                )
+            )
+        new_plan = await self._reasoner.replan(plan, failed)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.AFTER_MODEL,
+                    task=plan.task,
+                    step_id=failed.id,
+                    decision=new_plan,
+                    data={"phase": "replan"},
+                )
+            )
+        return new_plan
 
     async def _compose(self, *, task: str, done_goals: Sequence[str]) -> Decision:
         self._trace.turns += 1
-        decision = await self._reasoner.compose(
-            self._state(task=task, done_goals=done_goals)
-        )
+        state = self._state(task=task, done_goals=done_goals)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.BEFORE_MODEL,
+                    task=task,
+                    data={"phase": "compose", "turn": self._trace.turns},
+                )
+            )
+        decision = await self._reasoner.compose(state)
+        if self._hooks is not None:
+            await self._emit_hooks(
+                make_hook_context(
+                    HookPoint.AFTER_MODEL,
+                    task=task,
+                    decision=decision,
+                    data={"phase": "compose", "turn": self._trace.turns},
+                )
+            )
+
         self._meter.charge_tokens(decision.tokens)
         self._trace.tokens += decision.tokens
         return decision

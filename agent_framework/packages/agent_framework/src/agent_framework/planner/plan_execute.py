@@ -43,6 +43,10 @@ class PlanExecutePlanner(PlannerBase):
 
     name = "plan_execute"
 
+    def configure_parallel(self, enabled: bool, *, max_parallel: int = 4) -> None:
+        self._parallel_tools = bool(enabled)
+        self._max_parallel = max(1, max_parallel)
+
     def __init__(
         self,
         *,
@@ -51,7 +55,12 @@ class PlanExecutePlanner(PlannerBase):
         budget: AutonomyBudget | None = None,
         clock: Any = None,
         observation_window: int = 8,
+        parallel_tools: bool = False,
+        max_parallel: int = 4,
     ) -> None:
+        # W18：并发默认关——D5 三档对比与既有基线保持逐字一致。
+        # 打开后只对"同批 ready 且不需人批"的步骤并发，HITL 语义不打折。
+        self.configure_parallel(parallel_tools, max_parallel=max_parallel)
         kwargs: dict[str, Any] = {
             "reasoner": reasoner,
             "runner": runner,
@@ -63,7 +72,7 @@ class PlanExecutePlanner(PlannerBase):
         super().__init__(**kwargs)
 
     async def run(self, task: str) -> TaskResult:
-        plan = await self._reasoner.propose_plan(task, max_steps=self._budget.max_steps)
+        plan = await self._propose(task, max_steps=self._budget.max_steps)
         self._trace.plan_fingerprints.append(plan.fingerprint)
         # 见过的计划指纹。同一份计划被重提 ≥2 次 = 在原地打转，
         # 这时继续跑只会重复同样的失败，区别只是多花几倍钱。
@@ -96,78 +105,113 @@ class PlanExecutePlanner(PlannerBase):
                     steps_total=len(plan.steps),
                 )
 
-            step = ready[0]
-            plan = plan.with_status(step.id, StepStatus.RUNNING)
+            # W18：把"一次一步"泛化成"一次一批"。默认 parallel_tools=False 时
+            # 批次恒为 1，下面的循环与原来的单步路径逐字等价（D5 基线不变）。
+            batch = self._select_batch(plan, ready)
 
-            self._trace.turns += 1
-            bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
-            async with span(
-                step_name(self._trace.turns),
-                kind=SpanKind.AGENT,
-                attributes={
-                    A_STEP_INDEX: self._trace.turns,
-                    A_CHECKPOINT_ID: current_checkpoint_id(),
-                    A_FINISH_REASON: "completed",
-                },
-            ) as step_span:
-                decision = await self._ask_next(
-                    self._state(task=task, step=step, done_goals=_done_goals(plan))
-                )
-                self._meter.charge_tokens(decision.tokens)
-                self._trace.tokens += decision.tokens
+            # 决策阶段：串行问模型，保住 turn 序号、hook 顺序与 span 语义。
+            # 真正并发的是工具执行——网络/检索 IO 才是延迟大头，模型决策并发
+            # 只会让 trace 顺序变成非确定，收益却很小。
+            decided: list[tuple[PlanStep, Any, Any]] = []
+            for step in batch:
+                plan = plan.with_status(step.id, StepStatus.RUNNING)
+                self._trace.turns += 1
+                bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
+                async with span(
+                    step_name(self._trace.turns),
+                    kind=SpanKind.AGENT,
+                    attributes={
+                        A_STEP_INDEX: self._trace.turns,
+                        A_CHECKPOINT_ID: current_checkpoint_id(),
+                        A_FINISH_REASON: "completed",
+                    },
+                ) as step_span:
+                    decision = await self._ask_next(
+                        self._state(task=task, step=step, done_goals=_done_goals(plan))
+                    )
+                    self._meter.charge_tokens(decision.tokens)
+                    self._trace.tokens += decision.tokens
+                    if decision.is_finish:
+                        if decision.text.strip():
+                            answers.append(decision.text.strip())
+                        plan = plan.with_status(step.id, StepStatus.DONE)
+                    else:
+                        # 记下 span 引用：执行结果的状态要回写到这里。span 在
+                        # `async with` 退出后仍可写 attributes（对象未失效）。
+                        decided.append((step, decision, step_span))
 
-                if decision.is_finish:
-                    if decision.text.strip():
-                        answers.append(decision.text.strip())
-                    plan = plan.with_status(step.id, StepStatus.DONE)
-                    continue
+            if not decided:
+                continue
 
-                record = await self.runner.run(decision, step_id=step.id)
+            # 执行阶段：只有"全部不需人批"才并发。任何一步要人批就整批退回
+            # 串行——同时弹两个审批框会让审批归属点裂成两处（W10 红线）。
+            can_parallel = len(decided) > 1 and all(
+                not self.runner.requires_human(decision.tool) for _, decision, _ in decided
+            )
+            if can_parallel:
+                jobs = [self.runner.run(decision, step_id=step.id) for step, decision, _ in decided]
+                records = await self._run_batch(jobs)
+            else:
+                records = [
+                    await self.runner.run(decision, step_id=step.id)
+                    for step, decision, _ in decided
+                ]
+
+            # 结果阶段：按 decided 顺序落账，与并发完成顺序无关。
+            failed: tuple[PlanStep, Any, Any] | None = None
+            for (step, _, step_span), record in zip(decided, records, strict=True):
                 self._record(record)
                 step_span.attributes["tool.status"] = record.status
-
                 if record.status == "ok":
                     plan = plan.with_status(step.id, StepStatus.DONE)
                     continue
-
-                # -- 失败：重规划 ---------------------------------------------- #
                 plan = plan.with_status(step.id, StepStatus.FAILED)
-                if self._meter.replans_exhausted():
-                    step_span.attributes[A_FINISH_REASON] = "max_steps"
-                    return self._partial(
-                        task,
-                        StopReason.MAX_REPLANS,
-                        plan,
-                        answers,
-                        detail=(
-                            f"步骤 {step.id} 失败（{record.code or record.status}），"
-                            f"已重规划 {self._meter.replans} 次达上限"
-                        ),
-                    )
+                # 一批里多步失败只按第一个重规划：重规划的输入是整份 plan，
+                # 对第一个失败步重规划已经覆盖其余失败步的状态。
+                if failed is None:
+                    failed = (step, record, step_span)
 
-                self._meter.count_replan()
-                self._trace.replans += 1
-                fresh = await self._reasoner.replan(plan, step)
-                merged = _merge_replan(plan, fresh)
-                self._trace.plan_fingerprints.append(merged.fingerprint)
+            if failed is None:
+                continue
 
-                seen_plans[merged.fingerprint] = seen_plans.get(merged.fingerprint, 0) + 1
-                # 阈值是 2：原计划算第一次提交，重规划又给出同一份就是第二次。
-                # 阈值 3 看起来"更宽容"，实际会让第二次重复的那一轮**真的执行**，
-                # 于是同一个失败被花两遍钱——而它的指纹早就告诉我们不会有新结果。
-                if seen_plans[merged.fingerprint] >= 2:
-                    step_span.attributes[A_FINISH_REASON] = "interrupted"
-                    return self._partial(
-                        task,
-                        StopReason.PLAN_LOOP,
-                        merged,
-                        answers,
-                        detail=(
-                            f"重规划产出的计划与前次相同（指纹 {merged.fingerprint}），"
-                            "判定为原地打转，中止"
-                        ),
-                    )
-                plan = merged
+            step, record, step_span = failed
+            # -- 失败：重规划（与单步路径同一套判据） --------------------------- #
+            if self._meter.replans_exhausted():
+                step_span.attributes[A_FINISH_REASON] = "max_steps"
+                return self._partial(
+                    task,
+                    StopReason.MAX_REPLANS,
+                    plan,
+                    answers,
+                    detail=(
+                        f"步骤 {step.id} 失败（{record.code or record.status}），"
+                        f"已重规划 {self._meter.replans} 次达上限"
+                    ),
+                )
+
+            self._meter.count_replan()
+            self._trace.replans += 1
+            fresh = await self._replan(plan, step)
+            merged = _merge_replan(plan, fresh)
+            self._trace.plan_fingerprints.append(merged.fingerprint)
+
+            seen_plans[merged.fingerprint] = seen_plans.get(merged.fingerprint, 0) + 1
+            # 阈值是 2：原计划算第一次提交，重规划又给出同一份就是第二次。
+            # 阈值 3 看起来"更宽容"，实际会让第二次重复的那一轮**真的执行**，
+            # 于是同一个失败被花两遍钱——而它的指纹早就告诉我们不会有新结果。
+            if seen_plans[merged.fingerprint] >= 2:
+                step_span.attributes[A_FINISH_REASON] = "interrupted"
+                return self._partial(
+                    task,
+                    StopReason.PLAN_LOOP,
+                    merged,
+                    answers,
+                    detail=(
+                        f"重规划产出的计划与前次相同（指纹 {merged.fingerprint}），"
+                        "判定为原地打转，中止"
+                    ),
+                )
+            plan = merged
 
         # -- 成文 -------------------------------------------------------------- #
         composed = await self._compose(task=task, done_goals=_done_goals(plan))
@@ -181,6 +225,27 @@ class PlanExecutePlanner(PlannerBase):
             answer="\n".join(answers),
             steps_total=len(plan.steps),
         )
+
+    def _select_batch(self, plan: Plan, ready: Sequence[PlanStep]) -> list[PlanStep]:
+        """挑出本轮要跑的步骤（W18）。
+
+        `ready` 里的步骤彼此无依赖（`ready_steps()` 已保证），所以默认串行时取
+        第一个即可；开并发时取一批，但受两个硬约束：
+
+        1. **预算**：并发 N 步就是 N 个 step，`BudgetMeter` 按 N 扣。预留不足会
+           让"以为还有额度"的批次把预算冲爆——所以按 `max_steps - steps` 截断，
+           至少留 1 步，避免 `parallel_tools=True` 时一步都跑不了。
+        2. **上限**：`max_parallel` 封顶并发度，防止一次把检索后端打满。
+
+        注意这里**不**按 `requires_human` 过滤：人批判定在决策之后（要看模型
+        实际选的工具，而不只是计划里建议的），放在执行阶段判断才准确。若批次里
+        有一步要人批，执行阶段会整批退回串行。
+        """
+        if not self._parallel_tools or len(ready) <= 1:
+            return [ready[0]] if ready else []
+        room = max(1, self._budget.max_steps - self._meter.steps)
+        size = min(len(ready), room, self._max_parallel)
+        return list(ready[:size])
 
     def _partial(
         self,

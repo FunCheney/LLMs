@@ -35,6 +35,7 @@ __all__ = [
     "EVENT_APPROVAL",
     "EVENT_FIRST_TOKEN",
     "EVENT_GUARDRAIL",
+    "EVENT_HOOK_ERROR",
     "GEN_AI_CHAT",
     "GEN_AI_REQUEST_MODEL",
     "GEN_AI_RESPONSE_FINISH",
@@ -122,6 +123,9 @@ TOOL_STATUS = "tool.status"
 EVENT_FIRST_TOKEN = "gen_ai.first_token"
 EVENT_GUARDRAIL = "agent.guardrail.triggered"
 EVENT_APPROVAL = "agent.human_approval"
+# W18：hook 自己抛错是"扩展点的故障"，与主链路故障分开记，
+# 否则产品注册的观测 hook 一崩，审计里看起来像 agent 的正常护栏拦断。
+EVENT_HOOK_ERROR = "agent.hook.error"
 
 # -- 映射 ------------------------------------------------------------------- #
 

@@ -373,6 +373,16 @@ class Settings(BaseSettings):
     retrieval_acl_enabled: bool = False
     retrieval_acl_allow_unlabeled: bool = False
 
+    # -- W18：Run 级断点的持久化 ----------------------------------------- #
+    # memory = 进程内（默认，W17 行为）；file = JsonRunStore 一 run 一文件。
+    # 与 W7 记忆系统的 mf_checkpoints（PgCheckpointStore）是两个东西：那个是
+    # 记忆图的状态快照，这里存的是 agent run 的事件流与步骤状态，不要混用。
+    agent_checkpoint_backend: Literal["memory", "file"] = "memory"
+    agent_checkpoint_dir: Path = Path(".checkpoints")
+    # 工具并发默认关（D5 三档对比基线）。开后仅并发互不依赖且无需人批的步骤。
+    agent_parallel_tools: bool = False
+    agent_max_parallel: int = Field(default=4, ge=1)
+
     # 回答用的路由档位与长度。走 models.yaml 的 tasks，不写死模型名。
     answer_task: str = "chat"
     answer_max_tokens: int = Field(default=800, ge=1, le=8192)
