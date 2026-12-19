@@ -35,7 +35,15 @@ from ..observability import (
     emit,
     emit_candidate_failure,
 )
-from ..semantics import (
+from ..observability.recorder import (
+    ModelCallScope,
+    active,
+    build_message_parts,
+    current_segments,
+)
+from ..observability.semantics import (
+    A_CALL_ID,
+    A_SNAPSHOT_ID,
     EVENT_FIRST_TOKEN,
     GEN_AI_CHAT,
     GEN_AI_REQUEST_MODEL,
@@ -47,7 +55,7 @@ from ..semantics import (
     LANGFUSE_OBSERVATION_OUTPUT,
     SpanKind,
 )
-from ..tracing import Span, span
+from ..observability.tracing import Span, span
 from .base import Capability, LLMClient
 from .errors import (
     BadRequestError,
@@ -75,6 +83,13 @@ if TYPE_CHECKING:  # 只为注解：运行时不 import，避免 client ↔ resi
     from ..resilience.semantic_cache import SemanticCache
 
 _LOG = logging.getLogger("agent_framework.llm")
+
+
+def _recording_tag(kind: str, value: str) -> str:
+    """受控内容标签。无 Recording 时返回空串，观测关闭不产生任何计算。"""
+
+    recording = active()
+    return recording.tag(kind, value) if recording is not None else ""
 
 # 这些事件一旦发出，就**不能再重试**：用户已经看见内容了（§3.7 红线）。
 _COMMITTING_EVENTS = frozenset(
@@ -187,12 +202,57 @@ class LLMGateway:
         重试与换候选在上游全挂时只是把 3 倍流量打到一个已经挂了的地方。
         """
 
-        if self._breaker is None:
-            return await self._chat_impl(call)
+        # 观测：逻辑调用在熔断器**之前**建立。熔断打开时一次上游请求都没发生，
+        # 但这次逻辑调用确实发生过——两者分开才数得出"调用 1 次、尝试 0 次"。
+        # 快照声明的是 Gateway 收到的规范化输入，不复原厂商内部模板。
+        scope = ModelCallScope(purpose=call.task, requested_model=call.model or "")
+        if scope.call_id:
+            segments = current_segments()
+            scope.snapshot(
+                input_tag=self._input_tag(call),
+                # 有来源片段就用 segments 级；没有就老实降级为 messages。
+                # 降级是诚实的——不能从拼好的文本反推来源占比。
+                provenance="segments" if segments else "messages",
+                parts=segments or build_message_parts(call.messages, tag=_recording_tag),
+                tools_tag=self._tools_tag(call),
+            )
+        try:
+            if self._breaker is None:
+                outcome = await self._chat_impl(call, scope)
+            else:
+                outcome = await self._breaker.call(lambda: self._chat_impl(call, scope))
+        except BaseException:
+            scope.close("error")
+            raise
+        scope.close("cache_hit" if outcome.cache_hit else "ok", cache_hit=outcome.cache_hit)
+        return outcome
 
-        return await self._breaker.call(lambda: self._chat_impl(call))
+    def _input_tag(self, call: ChatCall) -> str:
+        """输入指纹：角色 + 长度 + 工具数。只用于比较，不能复原输入。"""
 
-    async def _chat_impl(self, call: ChatCall) -> ChatOutcome:
+        if not active():
+            return ""
+        payload = [
+            [(m.role, len(str(m.content))) for m in call.messages],
+            len(call.tools or []),
+        ]
+        return _recording_tag("input", json.dumps(payload, ensure_ascii=False))
+
+    def _tools_tag(self, call: ChatCall) -> str:
+        if not call.tools or not active():
+            return ""
+        return _recording_tag("tools", ",".join(sorted(t.name for t in call.tools)))
+
+    @staticmethod
+    def _snapshot_id(scope: ModelCallScope | None) -> str:
+        """本次逻辑调用的快照 id。重试与降级复用同一份，不每试一次生成一份。"""
+
+        if scope is None or not scope.call_id or scope.recording is None:
+            return ""
+        call = scope.recording.calls.get(scope.call_id)
+        return call.snapshot_id if call else ""
+
+    async def _chat_impl(self, call: ChatCall, scope: ModelCallScope | None = None) -> ChatOutcome:
         # ── 阶段 0：语义缓存。命中就不路由、不花钱、不打上游。
         cached = await self._cache_lookup(call)
         if cached is not None:
@@ -233,8 +293,13 @@ class LLMGateway:
                         GEN_AI_SYSTEM: adapter.name,
                         GEN_AI_REQUEST_MODEL: alias,
                         LANGFUSE_OBSERVATION_INPUT: str(call.messages),
+                        # 多次尝试共享同一个 call_id 与 snapshot_id：输入本来就是同一份，
+                        # 分开记会让"逻辑调用数"看起来等于"真实请求数"。
+                        A_CALL_ID: (scope.call_id if scope else "") or None,
+                        A_SNAPSHOT_ID: self._snapshot_id(scope) or None,
                     },
                 ) as current_span:
+                    attempt_started = self._clock()
                     try:
                         # adapter.chat 只做协议翻译（OpenAI/Anthropic/Qwen 各家格式 → LLMResponse）
                         # **call.opts 透传**：temperature / max_tokens 等厂商中立参数，网关不认识具
@@ -252,6 +317,17 @@ class LLMGateway:
                         error = self._as_llm_error(exc, adapter)
                         # 失败 span 也带 error_code，便于按码归因
                         self._mark_span_error(current_span, error)
+                        # 失败尝试的成本是**未知**，不是 0：超时请求拿不到 usage。
+                        # 记成 0 会让"总成本"在故障期间看起来反而下降。
+                        if scope is not None:
+                            scope.attempt(
+                                provider=adapter.name,
+                                model=alias,
+                                status="error",
+                                span_id=current_span.span_id,
+                                error_code=error_code_for(error),
+                                latency_ms=(self._clock() - attempt_started) * 1000,
+                            )
 
                         # 是否重试只看 error.retryable（由 errors.py 按 429/402/5xx/code 白名单判定
                         # ），
@@ -281,6 +357,23 @@ class LLMGateway:
                     response.latency_ms = latency_ms  # 延迟由网关测，不信上游
                     # 计费只写一份（observability.py）
                     cost = compute_cost(model.pricing, response.usage)
+
+                    if scope is not None:
+                        scope.attempt(
+                            provider=adapter.name,
+                            model=alias,
+                            status="ok",
+                            span_id=current_span.span_id,
+                            latency_ms=latency_ms,
+                            # 厂商没给 usage 时 adapter 会估算，必须标出来——
+                            # 估算值与上报值在成本审计里不是一回事。
+                            usage_source=(
+                                "estimated" if response.usage.estimated else "reported"
+                            ),
+                            input_tokens=response.usage.input_tokens,
+                            output_tokens=response.usage.output_tokens,
+                            cost_usd=cost,
+                        )
 
                     # 先把这次调用的运营指标挂到 span 上（token/成本/延迟/finish_reason/第几次重试）
                     current_span.attributes.update({
@@ -360,6 +453,49 @@ class LLMGateway:
     # -- 流式 ------------------------------------------------------------ #
 
     async def stream(self, call: ChatCall) -> AsyncIterator[StreamEvent]:
+        """流式调用。逻辑 call 在**首次迭代**时建立，按实际尝试收尾。
+
+        为什么不让每个 delta 算一次请求：一次流式调用是一次逻辑请求，
+        delta 是它内部的事件。混在一起会让"模型请求数"虚高几十倍。
+
+        异步生成器在 `yield` 期间会把 ContextVar 暴露给消费方，所以 call 的
+        生命周期收在生成器局部：消费方提前 `aclose()` 时仍然收尾，不会漏记。
+        """
+
+        scope = ModelCallScope(purpose=call.task, requested_model=call.model or "", stream=True)
+        if scope.call_id:
+            segments = current_segments()
+            scope.snapshot(
+                input_tag=self._input_tag(call),
+                provenance="segments" if segments else "messages",
+                parts=segments or build_message_parts(call.messages, tag=_recording_tag),
+                tools_tag=self._tools_tag(call),
+            )
+        # 显式持有 AsyncGenerator：委托后内层生成器**不能**交给事件循环的 finalizer
+        # 回收——那会在另一个 Context 里 reset span 的 ContextVar token。
+        inner = cast(AsyncGenerator[StreamEvent, None], self._stream_impl(call, scope))
+        try:
+            async for event in inner:
+                yield event
+        except GeneratorExit:
+            # 消费方半途关闭：这是"中断"，不是"失败"——上游可能已经成功了一半。
+            scope.close("interrupted")
+            # 必须在**本生成器的 Context 内**显式关闭内层：交给事件循环的 finalizer
+            # 会在另一个 Context 里 reset span 的 ContextVar token，直接抛
+            # "Token was created in a different Context"，失败流就从 trace 里消失了。
+            await inner.aclose()
+            raise
+        except BaseException:
+            scope.close("error")
+            await inner.aclose()
+            raise
+        else:
+            scope.close("ok")
+            await inner.aclose()
+
+    async def _stream_impl(
+        self, call: ChatCall, scope: ModelCallScope | None = None
+    ) -> AsyncIterator[StreamEvent]:
         aliases = self._plan(call)
         tier = self._tier(call)
         fallback_from: str | None = None
@@ -384,6 +520,8 @@ class LLMGateway:
                         GEN_AI_SYSTEM: adapter.name,
                         GEN_AI_REQUEST_MODEL: alias,
                         LANGFUSE_OBSERVATION_INPUT: str(call.messages),
+                        A_CALL_ID: scope.call_id if scope else None,
+                        A_SNAPSHOT_ID: self._snapshot_id(scope) or None,
                     },
                 ) as current_span:
                     started = self._clock()
@@ -469,6 +607,21 @@ class LLMGateway:
                             else None
                         )
 
+                        if scope is not None:
+                            scope.attempt(
+                                provider=adapter.name,
+                                model=alias,
+                                status="ok",
+                                span_id=current_span.span_id,
+                                latency_ms=latency_ms,
+                                usage_source=(
+                                    "estimated" if final_usage.estimated else "reported"
+                                ),
+                                input_tokens=final_usage.input_tokens,
+                                output_tokens=final_usage.output_tokens,
+                                cost_usd=cost,
+                            )
+
                         current_span.attributes.update(
                             {
                                 "first_token_ms": rounded_first,
@@ -518,6 +671,17 @@ class LLMGateway:
                             if first_token_ms is not None
                             else None
                         )
+                        # 已提交后中止：上游确实消耗了 token，但 usage 往往拿不到。
+                        # 记成未知成本，而不是 0。
+                        if scope is not None:
+                            scope.attempt(
+                                provider=adapter.name,
+                                model=alias,
+                                status="error",
+                                span_id=current_span.span_id,
+                                error_code=code,
+                                latency_ms=(self._clock() - started) * 1000,
+                            )
                         _LOG.warning(
                             "stream aborted after commit alias=%s code=%s", alias, code
                         )
@@ -555,6 +719,15 @@ class LLMGateway:
 
                     last_error = error
                     self._mark_span_error(current_span, error)
+                    if scope is not None:
+                        scope.attempt(
+                            provider=adapter.name,
+                            model=alias,
+                            status="error",
+                            span_id=current_span.span_id,
+                            error_code=error_code_for(error),
+                            latency_ms=(self._clock() - started) * 1000,
+                        )
 
                     if not self._should_retry(error, attempt):
                         emit_candidate_failure(

@@ -34,15 +34,15 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import uuid4
 
-from .observability import (
+from .context import (
     current_span_id,
     current_trace_id,
     new_trace_id,
     span_id_var,
     trace_id_var,
 )
+from .scope import current_scope
 from .semantics import SpanKind
-from .telemetry.scope import current_scope
 
 __all__ = [
     "InMemoryExporter",

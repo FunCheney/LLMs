@@ -383,6 +383,10 @@ class Settings(BaseSettings):
     agent_parallel_tools: bool = False
     agent_max_parallel: int = Field(default=4, ge=1)
 
+    # 观测读接口默认关闭：记录器只供受信本地代码读取（内容标签用进程内密钥，
+    # 不能跨进程持久关联），对外暴露需要显式授权 + 已认证主体。
+    telemetry_read_api_enabled: bool = False
+
     # 回答用的路由档位与长度。走 models.yaml 的 tasks，不写死模型名。
     answer_task: str = "chat"
     answer_max_tokens: int = Field(default=800, ge=1, le=8192)

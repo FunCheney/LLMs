@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from ..semantics import EVENT_HOOK_ERROR
-from ..telemetry.recorder import active
-from ..tracing import add_event
+from ..observability.recorder import active
+from ..observability.semantics import EVENT_HOOK_ERROR
+from ..observability.tracing import add_event
 
 
 class HookPoint(StrEnum):

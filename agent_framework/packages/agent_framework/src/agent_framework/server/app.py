@@ -25,9 +25,10 @@ from fastapi import FastAPI
 
 from agent_framework import __version__
 from agent_framework.bootstrap import build_gateway, build_limiter
-from agent_framework.exporters import build_pipeline
 from agent_framework.llm.client import LLMGateway
-from agent_framework.observability import configure_logging
+from agent_framework.observability import Recorder, configure_logging
+from agent_framework.observability.exporters import build_pipeline
+from agent_framework.observability.tracing import TraceExporter, configure_exporter
 from agent_framework.queue.base import TaskQueue
 from agent_framework.queue.inmemory import InMemoryTaskQueue
 from agent_framework.resilience.concurrency import ConcurrencyLimiter
@@ -40,8 +41,6 @@ from agent_framework.server.routes_chat import router as chat_router
 from agent_framework.server.routes_task import make_task_handler
 from agent_framework.server.routes_task import router as task_router
 from agent_framework.session.base import SessionStore
-from agent_framework.telemetry import Recorder
-from agent_framework.tracing import TraceExporter, configure_exporter
 
 
 def create_app(
@@ -102,6 +101,8 @@ def create_app(
     app.state.stack = stack
     app.state.checkpoint = stack.checkpoint
     app.state.session_store = stack.session_store
+    app.state.recorder = recorder
+    app.state.settings = settings
     resolved_agent_runtime = agent_runtime if agent_runtime is not None else stack.agent_runtime
     app.state.agent_runtime = resolved_agent_runtime
 

@@ -30,8 +30,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Protocol
 
-from ..telemetry import current_scope
-from ..telemetry.recorder import checkpoint_saved
+from ..observability import current_scope
+from ..observability.recorder import checkpoint_saved
 from .model import Run, RunState, is_terminal, utcnow
 from .resume import interrupted_steps
 

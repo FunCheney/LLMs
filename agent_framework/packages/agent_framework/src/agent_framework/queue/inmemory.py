@@ -21,8 +21,8 @@ from uuid import uuid4
 
 from ..llm.errors import LLMError, ServerBusyError, TaskNotFoundError, error_code_for
 from ..observability import request_scope, run_scope, trace_scope
-from ..semantics import A_AGENT_NAME, A_FINISH_REASON, AGENT_RUN, SpanKind
-from ..tracing import span
+from ..observability.semantics import A_AGENT_NAME, A_FINISH_REASON, AGENT_RUN, SpanKind
+from ..observability.tracing import span
 from .base import TaskHandler, TaskRecord, TaskStatus
 
 __all__ = ["InMemoryTaskQueue"]

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from ..semantics import A_ACTION_ID, A_EXECUTION_ID, A_NODE_ID, A_RUN_KEY
+from .semantics import A_ACTION_ID, A_EXECUTION_ID, A_NODE_ID, A_RUN_KEY
 
 
 @dataclass(frozen=True, slots=True)

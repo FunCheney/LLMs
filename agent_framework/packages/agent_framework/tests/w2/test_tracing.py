@@ -29,8 +29,8 @@ from agent_framework.observability import (
     get_request_logger,
     trace_scope,
 )
-from agent_framework.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
-from agent_framework.tracing import (
+from agent_framework.observability.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
+from agent_framework.observability.tracing import (
     InMemoryExporter,
     Span,
     configure_exporter,

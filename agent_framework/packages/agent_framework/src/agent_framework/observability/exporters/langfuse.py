@@ -42,7 +42,7 @@ from typing import Any
 
 import httpx
 
-from ..config import Settings
+from ...config import Settings
 from ..semantics import (
     A_SESSION_ID,
     A_TENANT_ID,

@@ -115,10 +115,10 @@ def test_prompt_modules_registered_at_root(workspace: str) -> None:
     stack = build_runtime_stack(
         NO_GATEWAY,
         settings=_settings(workspace),
-        prompt_modules=("agent_framework.semantics",),
+        prompt_modules=("agent_framework.observability.semantics",),
     )
 
-    assert "agent_framework.semantics" in registered_prompt_modules()
+    assert "agent_framework.observability.semantics" in registered_prompt_modules()
     # 没有外置资产时是空字典，但字段必须在——缺字段会被误读成"没做 prompt 治理"。
     assert isinstance(stack.prompt_versions, dict)
 

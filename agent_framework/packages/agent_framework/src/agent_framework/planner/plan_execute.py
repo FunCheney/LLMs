@@ -12,15 +12,14 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
-from ..semantics import (
+from ..observability import Scope, bind_checkpoint, current_checkpoint_id, current_trace_id
+from ..observability.recorder import DecisionNode, decision_span, dispatch
+from ..observability.semantics import (
     A_CHECKPOINT_ID,
     A_FINISH_REASON,
     A_STEP_INDEX,
     step_name,
 )
-from ..telemetry import Scope
-from ..telemetry.recorder import DecisionNode, decision_span, dispatch
 from .base import (
     STATUS_ABORTED,
     STATUS_COMPLETED,

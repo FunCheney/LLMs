@@ -17,9 +17,9 @@ from typing import Any
 
 import httpx
 from agent_framework.config import Settings
-from agent_framework.exporters.langfuse import LangfuseExporter, build_exporter
-from agent_framework.exporters.pipeline import TracePipeline, build_pipeline
-from agent_framework.semantics import (
+from agent_framework.observability.exporters.langfuse import LangfuseExporter, build_exporter
+from agent_framework.observability.exporters.pipeline import TracePipeline, build_pipeline
+from agent_framework.observability.semantics import (
     A_FINISH_REASON,
     A_SAMPLED,
     A_SESSION_ID,
@@ -41,7 +41,7 @@ from agent_framework.semantics import (
     step_name,
     tool_name,
 )
-from agent_framework.tracing import Span, SpanEvent
+from agent_framework.observability.tracing import Span, SpanEvent
 from pydantic import SecretStr
 
 

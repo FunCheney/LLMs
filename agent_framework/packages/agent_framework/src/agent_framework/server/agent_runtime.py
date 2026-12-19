@@ -27,6 +27,10 @@ from ..guardrails.hitl import ApprovalGate, ApprovalRequired
 from ..guardrails.pipeline import GuardrailPipeline
 from ..llm.client import LLMGateway
 from ..llm.types import Message, MessageRole
+from ..observability import NoopRecorder, Recorder
+from ..observability.recorder import Recording, execution_scope
+from ..observability.semantics import A_FINISH_REASON, A_TOTAL_COST, A_TOTAL_STEPS, A_TOTAL_TOKENS
+from ..observability.tracing import current_span
 from ..planner.base import STATUS_ABORTED, StepRunner, TaskResult
 from ..planner.controls import AutonomyBudget
 from ..planner.plan_execute import PlanExecutePlanner
@@ -47,14 +51,10 @@ from ..runtime.hooks import (
     HookReport,
     make_hook_context,
 )
-from ..semantics import A_FINISH_REASON, A_TOTAL_COST, A_TOTAL_STEPS, A_TOTAL_TOKENS
 from ..session.base import SessionStore, resolve_request_id, validate_session_id
 from ..skills.executor import SkillExecutor
 from ..skills.loader import SkillRegistry
 from ..skills.servers import fetch_client, search_client
-from ..telemetry import NoopRecorder, Recorder
-from ..telemetry.recorder import Recording, execution_scope
-from ..tracing import current_span
 
 __all__ = ["AgentRuntime", "build_agent_runtime"]
 

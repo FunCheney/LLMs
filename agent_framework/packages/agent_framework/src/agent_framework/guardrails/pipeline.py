@@ -50,8 +50,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from ..semantics import EVENT_APPROVAL, EVENT_GUARDRAIL
-from ..tracing import add_event
+from ..observability.semantics import EVENT_APPROVAL, EVENT_GUARDRAIL
+from ..observability.tracing import add_event
 from .behavior import (
     EVENT_APPROVAL_PENDING,
     EVENT_BUDGET_SPENT,

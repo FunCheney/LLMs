@@ -20,6 +20,12 @@ from enum import StrEnum
 __all__ = [
     "HTTP_STATUS",
     "AGENT_ACTION",
+    "A_UNKNOWN_COST_ATTEMPTS",
+    "A_KNOWN_COST_MICROS",
+    "A_MODEL_ATTEMPTS",
+    "A_MODEL_CALLS",
+    "A_SNAPSHOT_ID",
+    "A_CALL_ID",
     "A_RECORDING_FAILED",
     "A_EXECUTOR_CALLS",
     "A_TOOL_SELECTED",
@@ -116,6 +122,17 @@ A_EXECUTOR_CALLS = "agent.executor_calls"
 A_RECORDING_FAILED = "agent.recording_failed"
 AGENT_ACTION = "agent.action"
 HTTP_STATUS = "http.response.status_code"
+
+# 一次逻辑模型请求 vs 一次真实尝试。Gateway 的 Span 粒度是"一次尝试"，
+# 而重试/降级会让两者数量不等——把逻辑调用与真实请求分开记，才数得出重试与降级。
+A_CALL_ID = "gen_ai.call_id"
+A_SNAPSHOT_ID = "context.snapshot_id"
+A_MODEL_CALLS = "agent.model_calls"
+A_MODEL_ATTEMPTS = "agent.model_attempts"
+# 成本只汇总去重后的尝试；超时等拿不到 usage 的尝试单独计数，
+# 绝不能把"未知"当 0 混进已知总额里冒充总成本。
+A_KNOWN_COST_MICROS = "agent.known_cost_usd_micros"
+A_UNKNOWN_COST_ATTEMPTS = "agent.unknown_cost_attempts"
 
 A_SESSION_ID = "session.id"
 A_USER_ID = "user.id"

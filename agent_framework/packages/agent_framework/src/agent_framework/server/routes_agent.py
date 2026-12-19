@@ -85,6 +85,54 @@ def _principal(request: Request) -> Principal | None:
     return principal if isinstance(principal, Principal) else None
 
 
+def _recorder(request: Request) -> Any | None:
+    """观测记录器。没装配就返回 None，端点返回 404 而不是 500。
+
+    观测是可选能力：没开 recorder 不该让 run 管理端点整体报错。
+    """
+
+    recorder = getattr(request.app.state, "recorder", None)
+    if recorder is None:
+        stack = getattr(request.app.state, "stack", None)
+        recorder = getattr(stack, "recorder", None)
+    if recorder is None:
+        runtime = getattr(request.app.state, "agent_runtime", None)
+        recorder = getattr(runtime, "recorder", None)
+    # NoopRecorder 不保留历史，读接口对它没有意义。
+    if recorder is None or type(recorder).__name__ == "NoopRecorder":
+        return None
+    return recorder
+
+
+def _authorized_executions(request: Request, run_id: str) -> tuple[Any, ...]:
+    """读执行前先做对象级授权。
+
+    授权依据是**认证层解析出的主体**（`request.state.principal`），不是请求头、
+    请求体或用户提交的 run_id——那些都可以伪造。未获授权一律 404 而非 403，
+    避免泄露"这个 run 存在"。
+
+    记录器本身只供受信本地代码读取（内容标签用进程内密钥，不能跨进程持久关联），
+    所以对外暴露读接口需要显式开关，默认关闭。
+    """
+
+    settings = getattr(request.app.state, "settings", None)
+    if not getattr(settings, "telemetry_read_api_enabled", False):
+        raise TaskNotFoundError(f"未知 run_id '{run_id}'：观测读接口未启用")
+
+    principal = _principal(request)
+    if principal is None or principal.subject_id in ("", "anonymous"):
+        raise TaskNotFoundError(f"未知 run_id '{run_id}'：需要已认证主体")
+
+    recorder = _recorder(request)
+    if recorder is None:
+        raise TaskNotFoundError(f"未知 run_id '{run_id}'：观测未启用或记录已过期")
+
+    executions = tuple(recorder.executions_of(run_id))
+    if not executions:
+        raise TaskNotFoundError(f"未知 run_id '{run_id}'：可能已过期或不属于当前实例")
+    return executions
+
+
 def _result_payload(result: Any, request_id: str) -> dict[str, Any]:
     return {
         "task": result.task,
@@ -208,3 +256,98 @@ async def cancel_agent_run(run_id: str, request: Request) -> JSONResponse:
         raise TaskNotFoundError(f"未知 run_id '{run_id}'：可能已过期或不属于当前实例") from exc
 
     return JSONResponse({"run_id": run.run_id, "state": run.state.value})
+
+
+# --------------------------------------------------------------------------- #
+# 观测读接口。默认关闭：记录器只供受信本地代码读取，对外暴露需显式授权。
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/v1/agent/runs/{run_id}/executions")
+async def list_agent_executions(run_id: str, request: Request) -> JSONResponse:
+    """一次逻辑任务的全部执行。续跑会产生多个 execution，成本与调用各算各的。"""
+
+    from ..observability.projections import execution_summary
+
+    executions = _authorized_executions(request, run_id)
+    return JSONResponse(
+        {
+            "run_id": run_id,
+            "executions": [execution_summary(e) for e in executions],
+        }
+    )
+
+
+@router.get("/v1/agent/runs/{run_id}/executions/{execution_id}/trajectory")
+async def get_agent_trajectory(
+    run_id: str,
+    execution_id: str,
+    request: Request,
+    offset: int = 0,
+    limit: int = 50,
+) -> JSONResponse:
+    """按逻辑顺序还原轨迹。分页先选节点再查子表，避免 JOIN 放大成本。"""
+
+    from ..observability.projections import trajectory_dto
+
+    executions = _authorized_executions(request, run_id)
+    match = next((e for e in executions if e.execution_id == execution_id), None)
+    if match is None:
+        # 跨 run 引用必须失败：execution_id 属于另一个 run_key 时不能靠猜。
+        raise TaskNotFoundError(f"未知 execution_id '{execution_id}'：不属于 run '{run_id}'")
+    return JSONResponse(
+        trajectory_dto(match, offset=max(0, offset), limit=min(max(1, limit), 200))
+    )
+
+
+@router.get("/v1/agent/runs/{run_id}/executions/{execution_id}/events")
+async def get_agent_execution_events(
+    run_id: str,
+    execution_id: str,
+    request: Request,
+    after_seq: int = 0,
+) -> JSONResponse:
+    """按真实发生顺序查事件。用于排障与缺口检测，与控制面的 events 序号独立。"""
+
+    executions = _authorized_executions(request, run_id)
+    match = next((e for e in executions if e.execution_id == execution_id), None)
+    if match is None:
+        raise TaskNotFoundError(f"未知 execution_id '{execution_id}'：不属于 run '{run_id}'")
+    events = [e for e in match.trajectory.events if e.seq > after_seq]
+    return JSONResponse(
+        {
+            "execution_id": execution_id,
+            "coverage": match.coverage,
+            "events": [
+                {
+                    "seq": e.seq,
+                    "kind": e.kind,
+                    "at": e.at.isoformat(),
+                    "node_id": e.node_id,
+                    "action_id": e.action_id,
+                    "status": e.status,
+                }
+                for e in events
+            ],
+        }
+    )
+
+
+@router.get("/v1/agent/runs/{run_id}/executions/{execution_id}/snapshots/{snapshot_id}")
+async def get_agent_snapshot(
+    run_id: str, execution_id: str, snapshot_id: str, request: Request
+) -> JSONResponse:
+    """输入快照清单。只给来源结构，不给正文，也不给可反查的内容指纹。"""
+
+    from ..observability.projections import snapshot_dto
+
+    executions = _authorized_executions(request, run_id)
+    match = next((e for e in executions if e.execution_id == execution_id), None)
+    if match is None:
+        raise TaskNotFoundError(f"未知 execution_id '{execution_id}'：不属于 run '{run_id}'")
+    snapshot = next(
+        (s for s in match.trajectory.snapshots if s.snapshot_id == snapshot_id), None
+    )
+    if snapshot is None:
+        raise TaskNotFoundError(f"未知 snapshot_id '{snapshot_id}'")
+    return JSONResponse(snapshot_dto(snapshot))

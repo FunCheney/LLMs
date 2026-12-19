@@ -34,7 +34,7 @@ from ..observability import (
     run_scope,
     trace_id_var,
 )
-from ..semantics import (
+from ..observability.semantics import (
     A_AGENT_NAME,
     A_EXECUTION_ID,
     A_FINISH_REASON,
@@ -45,7 +45,7 @@ from ..semantics import (
     HTTP_STATUS,
     SpanKind,
 )
-from ..tracing import span
+from ..observability.tracing import span
 
 # 调用方可以传 x-request-id / x-trace-id 便于跨服务串联，但必须校验字符集。
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

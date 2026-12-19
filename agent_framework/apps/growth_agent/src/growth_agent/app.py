@@ -33,8 +33,8 @@ from agent_framework import (
     configure_logging,
 )
 from agent_framework import __version__ as framework_version
-from agent_framework.exporters import build_pipeline
 from agent_framework.llm import LLMGateway
+from agent_framework.observability.exporters import build_pipeline
 from agent_framework.server import (
     RequestIDMiddleware,
     build_runtime_stack,

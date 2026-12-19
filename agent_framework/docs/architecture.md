@@ -1,6 +1,6 @@
-# 架构设计（当前实现 · W1 定基线，W2–W18 逐周落地）
+# 架构设计（当前实现 · W1 定基线，W2–W19 逐周落地）
 
-> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W18 在其上逐周扩展。
+> 本文描述**当前代码的结构与契约**，不含实现代码。W1 定下的分层边界与数据契约仍是全项目基线，W2–W19 在其上逐周扩展。
 > 变更成本从低到高：命名 → 目录 → 数据契约 → 分层边界。因此数据契约与分层边界仍是 review 的重点。
 > 少数标注「W1 原始」的段落是历史快照，仅用于追溯决策背景；与现状不一致时以现状为准。
 
@@ -25,8 +25,15 @@ agent_framework/                         # 仓库根 = uv workspace
 │       ├── src/agent_framework/
 │       │   ├── config.py                # pydantic-settings + models.yaml 加载与校验
 │       │   ├── models.yaml              # 随包发布的 provider/model/route/limits 目录
-│       │   ├── observability.py         # 结构化日志 / request_id 上下文 / RequestLog
-│       │   ├── tracing.py / error_codes.py / cli.py / bootstrap.py
+│       │   ├── error_codes.py / cli.py / bootstrap.py
+│       │   ├── observability/            # 观测唯一入口：tracing / metrics / logging /
+│       │   │   │                         # trajectory / snapshots / scope / recorder /
+│       │   │   │                         # projections / store / sqlite_store
+│       │   │   ├── semantics.py          # Span 语义口径的唯一表
+│       │   │   ├── processors/           # 脱敏 / 采样 / 批处理 / 聚合
+│       │   │   ├── exporters/            # base / langfuse / otlp / console / memory / pipeline
+│       │   │   ├── detectors/            # 循环 / 无进展 / 重试 / 预算 / 漂移等八类
+│       │   │   └── instrumentation/      # agent / llm / tool / memory / retrieval / context / workflow
 │       │   ├── llm/
 │       │   │   ├── types.py             # 全部数据契约（只依赖 pydantic）
 │       │   │   ├── errors.py            # 异常层次 + ERROR_HTTP 映射（唯一来源）
@@ -58,7 +65,7 @@ agent_framework/                         # 仓库根 = uv workspace
 │       │   ├── planner/                 # ReAct / Plan-Execute / ResearchPlanner
 │       │   ├── multi_agent/             # Supervisor / Handoff / SharedState（含 LangGraph 变体）
 │       │   ├── resilience/              # 并发闸门 / 熔断 / 语义缓存 / 幂等 / 降级
-│       │   ├── workflow/ / session/ / queue/ / guardrails/ / exporters/
+│       │   ├── workflow/ / session/ / queue/ / guardrails/
 │       │   ├── runtime/                 # Run 九态 / Checkpoint 投影 / 事件流 / 续跑
 │       │   └── prompts/                 # PromptRegistry：front-matter 指纹校验 / pin 解析 / 场景枚举
 │       └── tests/                       # 按周分层 w1/…w17/ + fixtures/ + conftest.py
@@ -357,7 +364,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 新路由策略（按成本/难度/负载） | 实现 `Router` 协议 | W11 | 已落地（`DifficultyRouter`） |
 | Guardrail 中间件（注入检测） | 编排层 | W10 | 已落地（`guardrails/`） |
 | 工具执行 / Skill / MCP | `skills/`，消费 `ToolCall` | W8 | 已落地（含 MCP `servers/`） |
-| Trace 上报 Langfuse | `exporters/` 挂同一条 `RequestLog` | W3 | 已落地（`exporters/langfuse.py`） |
+| Trace 上报 Langfuse | `observability/exporters/` 挂同一条 `RequestLog` | W3 | 已落地（`observability/exporters/langfuse.py`） |
 | 记忆与知识库 | 编排层注入 context，契约不变 | W5–W7 | 已落地（`memory/` + `retrieval/` + `knowledge/`） |
 | HITL / 四层护栏接 agent loop | `StepRunner` 审批门 + `AgentRuntime.run()` 包护栏 | W15 | 已落地（注入式，默认不设防；见 `adr-w15-agent-guardrails-01`） |
 | 统一装配根（prompt/skill/护栏/session 一次装齐） | `server/composition.py` 的 `RuntimeStack` | W16 | 已落地（唯一注册表 / 审批门 / 行为监控；见 `adr-w16-composition-root-01`） |
@@ -366,6 +373,9 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 工具描述进 agent loop | `AgentState.tool_catalog/tool_instructions`；`StepRunner.tool_catalog()/instructions_for()` | W18 | 已落地（两阶段注入、按可见面裁剪；见 `adr-w18-p0-mechanism-wiring-01`） |
 | 并发工具执行 | `PlannerBase._run_batch()` 唯一 `gather` 点；`PlanExecutePlanner.parallel_tools` | W18 | 已落地（默认关、无依赖步骤并发、需人批退回串行；见 `adr-w18-p0-mechanism-wiring-01`） |
 | Checkpoint 持久化 | `runtime.checkpoint.build_checkpoint_store`；`Settings.agent_checkpoint_backend` | W18 | 已落地（memory 默认 / file 复用 `JsonRunStore`；见 `adr-w18-p0-mechanism-wiring-01`） |
+| 模型调用与真实尝试分离 | `observability/trajectory.py` 的 `ModelCall` / `ModelAttempt`；`llm/client.py` 熔断器前建 call | W19 | 已落地（重试降级可数、未知成本不归零；见 `adr-w19-telemetry-completion-01`） |
+| 上下文快照 | `ContextSnapshot` + `SnapshotManifest`；`provenance` 三级证据 | W19 | 已落地（`messages`/`segments`；不改发往模型的字节；见 `adr-w19-telemetry-completion-01`） |
+| 观测持久化与读接口 | `observability/sqlite_store.py` + `projections.py`；4 个 `/executions` 子路径 | W19 | 已落地（单写者、默认关闭、对象级授权；见 `adr-w19-telemetry-completion-01`） |
 
 ---
 
@@ -376,7 +386,7 @@ fallback 触发条件与重试条件一致，且**全链只允许绕一圈**（�
 | 类型 | 命名规则 | 数量 | 说明 |
 |---|---|---|---|
 | 架构级 | `adr-arch-NN-<slug>.md` | 5 | 编号 `ADR-ARCH-01~05`，横跨 W1–W12，与下表 12 条编号**无关** |
-| 周内 | `adr-wN-<slug>-NN.md` | 19 | W2–W18 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
+| 周内 | `adr-wN-<slug>-NN.md` | 20 | W2–W19 各周内部决策；`wN` 为来源周次，末尾 `NN` 为**该周内**的阅读顺序（如 `docs/adr/adr-w5-retrieval-stack-03.md`、`docs/adr/adr-w9-langgraph-dependency-04.md`） |
 
 注意文件名末尾的 `NN` 与**正文自称的决策编号**不是一回事，是三套独立的编号：
 

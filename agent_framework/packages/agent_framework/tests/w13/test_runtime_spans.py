@@ -27,8 +27,7 @@ from agent_framework.observability import (
     run_scope,
     trace_scope,
 )
-from agent_framework.planner import Decision, Plan, PlanStep, ScriptedReasoner
-from agent_framework.semantics import (
+from agent_framework.observability.semantics import (
     A_FINISH_REASON,
     A_SESSION_ID,
     A_STEP_INDEX,
@@ -45,14 +44,15 @@ from agent_framework.semantics import (
     step_name,
     tool_name,
 )
-from agent_framework.server import RequestIDMiddleware, build_agent_runtime, router
-from agent_framework.tracing import (
+from agent_framework.observability.tracing import (
     InMemoryExporter,
     add_event,
     configure_exporter,
     current_span,
     span,
 )
+from agent_framework.planner import Decision, Plan, PlanStep, ScriptedReasoner
+from agent_framework.server import RequestIDMiddleware, build_agent_runtime, router
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 

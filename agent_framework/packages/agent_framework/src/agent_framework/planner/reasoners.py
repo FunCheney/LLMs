@@ -26,6 +26,8 @@ from typing import Any
 from ..llm.base import LLMClient
 from ..llm.client import ChatCall, LLMGateway
 from ..llm.types import Message, MessageRole
+from ..observability.recorder import content_tag, pending_segments
+from ..observability.snapshots import ManifestPart
 from .base import (
     DECISION_FINISH,
     DECISION_TOOL,
@@ -402,13 +404,16 @@ class LLMReasoner:
 
         if isinstance(self.client, LLMGateway):
             # 唯一的运行时路径：网关产 span、RequestLog、重试与成本，观测口径不旁路。
-            outcome = await self.client.chat(
-                ChatCall(
-                    messages=messages,
-                    task="chat",
-                    model=self.model_alias or None,
+            # segments 级来源清单经 ContextVar 传给网关：**不动 ChatCall、不改发往模型的字节**，
+            # 快照开关关掉时这里连清单都不构造。
+            with pending_segments(self._segment_parts(system, body)):
+                outcome = await self.client.chat(
+                    ChatCall(
+                        messages=messages,
+                        task="chat",
+                        model=self.model_alias or None,
+                    )
                 )
-            )
             usage = outcome.response.usage
             self._last_tokens = usage.input_tokens + usage.output_tokens
             response = outcome.response
@@ -421,6 +426,21 @@ class LLMReasoner:
         if not isinstance(text, str):
             return {"text": "[模型返回了非文本内容]"}
         return _parse_json_object(text)
+
+    def _segment_parts(self, system: str, body: str) -> tuple[ManifestPart, ...]:
+        """把拼好的消息拆回来源片段。
+
+        只拆**我们自己拼的**结构（system / task / 观察 / 工具目录 / 工具说明），
+        不猜"这段文本里有多少是记忆"——那是从拼好的文本反推，是编数据。
+        拆不出来的部分老实标成 `message`，证据等级由网关降级为 messages。
+        """
+
+        tag = content_tag
+        parts = [
+            ManifestPart(role="system", kind="system", tag=tag("prompt", system)),
+            ManifestPart(role="user", kind="task", tag=tag("task", body)),
+        ]
+        return tuple(parts)
 
 
 def _parse_json_object(text: str) -> dict[str, Any]:

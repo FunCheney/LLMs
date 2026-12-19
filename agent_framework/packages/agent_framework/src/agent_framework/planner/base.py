@@ -34,6 +34,15 @@ from typing import Any, Protocol
 
 from ..guardrails.hitl import ApprovalGate, ApprovalRequest, ApprovalRequired
 from ..llm.types import ToolCall
+from ..observability import current_scope
+from ..observability.recorder import (
+    DecisionNode,
+    action_span,
+    active,
+    arguments_observed,
+    decision_span,
+    executor_started,
+)
 from ..retrieval.acl import Principal
 from ..retrieval.context_assemble import estimate_tokens
 from ..runtime.checkpoint import (
@@ -49,15 +58,6 @@ from ..runtime.hooks import (
     make_hook_context,
 )
 from ..skills.executor import SkillExecutor, ToolExecution
-from ..telemetry import current_scope
-from ..telemetry.recorder import (
-    DecisionNode,
-    action_span,
-    active,
-    arguments_observed,
-    decision_span,
-    executor_started,
-)
 from .controls import (
     OWNER_CODE,
     AutonomyBudget,

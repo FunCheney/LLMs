@@ -16,6 +16,7 @@ from agent_framework.llm import LLMGateway
 from agent_framework.memory import (
     DEFAULT_EXTRACT_SPEC,
 )
+from agent_framework.observability.tracing import InMemoryExporter, configure_exporter
 from agent_framework.planner import Plan, PlanStep, ScriptedReasoner
 from agent_framework.retrieval.acl import Principal
 from agent_framework.runtime.assets import (
@@ -26,7 +27,6 @@ from agent_framework.runtime.assets import (
 from agent_framework.server import RequestIDMiddleware, build_agent_runtime, router
 from agent_framework.server.agent_runtime import AgentRuntime
 from agent_framework.session import InMemorySessionStore
-from agent_framework.tracing import InMemoryExporter, configure_exporter
 from fastapi import FastAPI
 from growth_agent.memory import GROWTH_EXTRACT_SPEC
 

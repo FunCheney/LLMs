@@ -49,8 +49,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ..semantics import EVENT_APPROVAL
-from ..tracing import add_event
+from ..observability.semantics import EVENT_APPROVAL
+from ..observability.tracing import add_event
 
 __all__ = [
     "APPROVED",

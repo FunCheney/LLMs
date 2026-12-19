@@ -38,8 +38,9 @@ PEP 562 的模块级 `__getattr__` 让这两件事一起解决：属性第一次
 `from agent_framework import ChatCall` 照常可用，但
 `import agent_framework.config` 不会再顺手拉起 httpx。
 
-`tracing` 是例外：它只依赖 `observability` 与 `semantics`（纯常量表），
-既轻又不会拉起 httpx/yaml，所以 `configure_exporter` 直接顶层导入。
+`observability.tracing` 是例外：它只依赖 `observability` 包内的
+`context` 与 `semantics`（纯常量表），既轻又不会拉起 httpx/yaml，
+所以 `configure_exporter` 直接顶层导入。
 
 ## 依赖方向
 
@@ -56,7 +57,7 @@ __version__ = "0.1.0"
 # 纯常量模块。直接导入更直观，也不会把 httpx/yaml 拽进包初始化。
 from .llm.types import Message, MessageRole, ToolCall, Usage
 from .observability import configure_logging, current_request_id
-from .tracing import configure_exporter
+from .observability.tracing import configure_exporter
 
 if TYPE_CHECKING:  # 只为 mypy/IDE：运行时由 __getattr__ 提供
     from .bootstrap import build_gateway

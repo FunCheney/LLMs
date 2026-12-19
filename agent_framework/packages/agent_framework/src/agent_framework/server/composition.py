@@ -47,6 +47,7 @@ from typing import Any
 from ..config import Settings
 from ..guardrails import ApprovalGate, BehaviorMonitor, GuardrailPipeline
 from ..llm.client import LLMGateway
+from ..observability import Recorder
 from ..prompts import bind_observability
 from ..retrieval.acl import Principal
 from ..runtime import build_checkpoint_store, register_prompt_modules
@@ -55,7 +56,6 @@ from ..runtime.hooks import HookRegistry
 from ..session.base import SessionStore
 from ..session.factory import build_session_store
 from ..skills.loader import SkillRegistry
-from ..telemetry import Recorder
 from .agent_runtime import AgentRuntime, PlannerFactory, build_agent_runtime
 
 __all__ = ["RuntimeStack", "build_runtime_stack"]

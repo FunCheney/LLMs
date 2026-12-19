@@ -15,11 +15,11 @@ import pytest
 from agent_framework.llm import LLMGateway
 from agent_framework.llm.client import ChatCall
 from agent_framework.llm.types import Message, MessageRole
+from agent_framework.observability.tracing import InMemoryExporter, configure_exporter
 from agent_framework.planner import Plan, PlanStep, ScriptedReasoner
 from agent_framework.queue import InMemoryTaskQueue, TaskStatus
 from agent_framework.server import RequestIDMiddleware, build_agent_runtime
 from agent_framework.server.agent_task import AgentCall, make_task_dispatcher
-from agent_framework.tracing import InMemoryExporter, configure_exporter
 from fastapi import FastAPI
 
 

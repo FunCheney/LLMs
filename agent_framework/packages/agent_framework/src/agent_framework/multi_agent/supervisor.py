@@ -28,6 +28,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
+from ..observability.semantics import (
+    A_CHECKPOINT_ID,
+    A_FINISH_REASON,
+    A_STEP_INDEX,
+    SpanKind,
+    step_name,
+)
+from ..observability.tracing import span
 from ..planner.base import (
     STATUS_ABORTED,
     STATUS_COMPLETED,
@@ -40,15 +48,7 @@ from ..planner.base import (
     TaskResult,
 )
 from ..planner.controls import StopReason, matrix
-from ..semantics import (
-    A_CHECKPOINT_ID,
-    A_FINISH_REASON,
-    A_STEP_INDEX,
-    SpanKind,
-    step_name,
-)
 from ..skills.executor import SkillExecutor
-from ..tracing import span
 from .handoff import Handoff, HandoffLedger, LoopDetected
 from .roles import (
     ROLE_RESEARCHER,

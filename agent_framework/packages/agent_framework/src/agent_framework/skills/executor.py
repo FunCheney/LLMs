@@ -37,8 +37,7 @@ from dataclasses import dataclass, field
 
 from ..context.schema import ContextItem, ContextKind, TrustLevel
 from ..llm.types import Message, MessageRole, ToolCall
-from ..retrieval.acl import Principal
-from ..semantics import (
+from ..observability.semantics import (
     EVENT_GUARDRAIL,
     LANGFUSE_OBSERVATION_INPUT,
     LANGFUSE_OBSERVATION_OUTPUT,
@@ -49,7 +48,8 @@ from ..semantics import (
     SpanKind,
     tool_name,
 )
-from ..tracing import add_event, span
+from ..observability.tracing import add_event, span
+from ..retrieval.acl import Principal
 from .audit import AuditLog, ToolAudit, args_digest
 from .contract import (
     CODE_INVALID_ARGUMENTS,

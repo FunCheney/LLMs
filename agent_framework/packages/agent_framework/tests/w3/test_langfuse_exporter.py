@@ -23,9 +23,9 @@ from typing import Any
 import httpx
 import pytest
 from agent_framework.config import Settings
-from agent_framework.exporters.langfuse import LangfuseExporter, build_exporter
-from agent_framework.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
-from agent_framework.tracing import NoopExporter, Span, configure_exporter, span
+from agent_framework.observability.exporters.langfuse import LangfuseExporter, build_exporter
+from agent_framework.observability.semantics import AGENT_RUN, GEN_AI_CHAT, SpanKind
+from agent_framework.observability.tracing import NoopExporter, Span, configure_exporter, span
 from pydantic import SecretStr
 
 

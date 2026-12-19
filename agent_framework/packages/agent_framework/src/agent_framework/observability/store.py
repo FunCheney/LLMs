@@ -39,3 +39,9 @@ class InMemoryRecorder:
     def executions(self) -> tuple[Execution, ...]:
         with self._lock:
             return tuple(self._executions)
+
+    def executions_of(self, run_id: str) -> tuple[Execution, ...]:
+        """按 run_id 读回执行。读接口按授权后调用它，而不是直接翻内存。"""
+
+        with self._lock:
+            return tuple(e for e in self._executions if e.run_id == run_id)

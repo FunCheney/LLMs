@@ -14,13 +14,13 @@ from __future__ import annotations
 from typing import Any
 
 from ..observability import bind_checkpoint, current_checkpoint_id, current_trace_id
-from ..semantics import (
+from ..observability.recorder import DecisionNode, decision_span, dispatch
+from ..observability.semantics import (
     A_CHECKPOINT_ID,
     A_FINISH_REASON,
     A_STEP_INDEX,
     step_name,
 )
-from ..telemetry.recorder import DecisionNode, decision_span, dispatch
 from .base import (
     STATUS_COMPLETED,
     STATUS_PARTIAL,
