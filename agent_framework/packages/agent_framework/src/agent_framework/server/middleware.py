@@ -36,11 +36,13 @@ from ..observability import (
 )
 from ..semantics import (
     A_AGENT_NAME,
+    A_EXECUTION_ID,
     A_FINISH_REASON,
     A_SESSION_ID,
     A_TENANT_ID,
     A_USER_ID,
     AGENT_RUN,
+    HTTP_STATUS,
     SpanKind,
 )
 from ..tracing import span
@@ -105,18 +107,17 @@ class RequestIDMiddleware:
                             outgoing.append("X-Request-ID", request_id)
                             outgoing.append("X-Trace-ID", trace_id)
                             status = int(message.get("status", 0))
-                            # 4xx/5xx 是 run 级 error，与 span.status 分开记：
-                            # 前者是"这次任务没成"，后者是"这个工作单元抛了异常"。
-                            root.attributes[A_FINISH_REASON] = (
-                                "completed" if status < 400 else "error"
-                            )
+                            root.attributes[HTTP_STATUS] = status
+                            if A_EXECUTION_ID not in root.attributes and status >= 400:
+                                root.attributes[A_FINISH_REASON] = "error"
 
                         await send(message)
 
                     try:
                         await self.app(scope, receive, send_with_id)
                     except BaseException:
-                        root.attributes[A_FINISH_REASON] = "error"
+                        if A_EXECUTION_ID not in root.attributes:
+                            root.attributes[A_FINISH_REASON] = "error"
                         raise
         finally:
             request_id_var.reset(request_token)

@@ -55,6 +55,7 @@ from ..runtime.hooks import HookRegistry
 from ..session.base import SessionStore
 from ..session.factory import build_session_store
 from ..skills.loader import SkillRegistry
+from ..telemetry import Recorder
 from .agent_runtime import AgentRuntime, PlannerFactory, build_agent_runtime
 
 __all__ = ["RuntimeStack", "build_runtime_stack"]
@@ -110,6 +111,7 @@ def build_runtime_stack(
     hooks: HookRegistry | None = None,
     parallel_tools: bool | None = None,
     max_parallel: int | None = None,
+    recorder: Recorder | None = None,
     bind_prompts: bool = True,
 ) -> RuntimeStack:
     """一次性装配。所有可选参数都是「替换默认实例」的注入口。
@@ -189,6 +191,7 @@ def build_runtime_stack(
         hooks=resolved_hooks,
         parallel_tools=resolved_parallel,
         max_parallel=resolved_max_parallel,
+        recorder=recorder,
     )
 
     return RuntimeStack(

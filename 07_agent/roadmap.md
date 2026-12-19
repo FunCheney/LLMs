@@ -9,7 +9,7 @@
 | P0-3 | Agent 安全与权限治理 | Prompt Injection、数据泄露、最小权限、RBAC/ABAC、多租户隔离、PII 脱敏、密钥管理、审计日志、工具白名单 | 企业 Agent 最大风险通常来自“错误执行”，而不只是“回答错误” |
 | P0-4 | 生产级后端工程 | FastAPI、异步编程、PostgreSQL/Redis、任务队列、持久化 Checkpointer、重试、超时、熔断、限流、部署 | 把 Notebook/脚本升级为可调用、可恢复、可扩展的服务 |
 | P0-5 | 自动化测试 | 单元测试、Tool Contract Test、Graph 路径测试、异常测试、Mock 外部系统、CI | 当前已有 Evaluation，但传统软件测试覆盖明显不足 |
-| P1-1 | 企业级 RAG | 混合检索、重排、Metadata、ACL-aware retrieval、引用溯源、增量更新、文档版本、删除同步、检索评估 | 当前 RAG 主要覆盖解析、切分、向量和检索概念，见 [RAG 路线](/Users/mico/PycharmProjects/LLMs2/06_rag/README.md:2) |
+| P1-1 | 企业级 RAG | 混合检索、重排、Metadata、ACL-aware retrieval、引用溯源、增量更新、文档版本、删除同步、检索评估 | 当前 RAG 主要覆盖解析、切分、向量和检索概念，见 [RAG 路线](/06_rag/README.md:2) |
 | P1-2 | Agent Evaluation 与可观测性 | Golden Dataset、回归测试、Trace、成功率、工具错误率、人工接管率、延迟、Token/成本、线上反馈 | 在现有四层 Evaluation 上继续补齐线上指标和回归门禁 |
 | P1-3 | 状态、记忆与并发 | Thread State、长期记忆、用户画像、记忆提取/遗忘、并发控制、状态迁移、断点恢复 | 公司业务通常是跨会话、跨天、跨人员的，不是一次性问答 |
 | P1-4 | HITL 与审批设计 | 风险分级、approve/edit/reject、超时升级、审批人选择、恢复执行、操作凭证 | 项目已有 HITL 概念，但需要落到真实业务权限和审批流程 |

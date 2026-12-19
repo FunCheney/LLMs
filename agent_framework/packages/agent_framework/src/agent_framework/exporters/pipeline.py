@@ -31,10 +31,12 @@ import hashlib
 import logging
 import time
 from collections import deque
+from contextvars import Context
 from typing import Any
 
 from ..config import Settings
 from ..semantics import (
+    A_RESULT_STATUS,
     A_SAMPLED,
     A_TOTAL_COST,
     A_TOTAL_LATENCY_MS,
@@ -88,8 +90,8 @@ class TracePipeline:
         self._trace_ttl_s = float(trace_ttl_s)
         self._clock = clock or time.time
 
-        self._pending: dict[str, list[Span]] = {}
-        self._pending_since: dict[str, float] = {}
+        self._pending: dict[tuple[str, str], list[Span]] = {}
+        self._pending_since: dict[tuple[str, str], float] = {}
         self._queue: deque[Span] = deque()
         self._drain_task: asyncio.Task[None] | None = None
         self._closed = False
@@ -123,13 +125,13 @@ class TracePipeline:
             return
 
         for item in spans:
-            group = self._pending.setdefault(item.trace_id, [])
+            group = self._pending.setdefault(item.group_key, [])
             group.append(item)
-            self._pending_since.setdefault(item.trace_id, self._clock())
+            self._pending_since.setdefault(item.group_key, self._clock())
 
         # root 最后一个结束：它到达时整棵树已经齐了，可以一次性裁决。
-        for trace_id in {item.trace_id for item in spans if item.parent_span_id is None}:
-            self._finish_trace(trace_id)
+        for key in {item.group_key for item in spans if item.parent_span_id is None}:
+            self._finish_trace(key)
 
         self._expire_pending()
         self._schedule()
@@ -138,8 +140,8 @@ class TracePipeline:
 
     async def flush(self) -> None:
         """把 pending 与队列全部送到 delegate（测试与优雅退出用）。"""
-        for trace_id in list(self._pending):
-            self._finish_trace(trace_id)
+        for key in list(self._pending):
+            self._finish_trace(key)
 
         task = self._drain_task
         if task is not None and not task.done():
@@ -161,9 +163,9 @@ class TracePipeline:
 
     # -- 内部：裁决 ------------------------------------------------------- #
 
-    def _finish_trace(self, trace_id: str) -> None:
-        group = self._pending.pop(trace_id, [])
-        self._pending_since.pop(trace_id, None)
+    def _finish_trace(self, key: tuple[str, str]) -> None:
+        group = self._pending.pop(key, [])
+        self._pending_since.pop(key, None)
         if not group:
             return
 
@@ -184,6 +186,9 @@ class TracePipeline:
 
     def _keep(self, group: list[Span]) -> bool:
         if self._sample_ratio >= 1.0:
+            return True
+        if any(item.attributes.get(A_RESULT_STATUS) in ("aborted", "failed", "partial")
+               for item in group):
             return True
         if any(item.status == "error" for item in group):
             return True
@@ -222,9 +227,9 @@ class TracePipeline:
     def _expire_pending(self) -> None:
         """没有 root 的后台任务不能永远占着内存：超过 TTL 也裁决一次。"""
         now = self._clock()
-        for trace_id, since in list(self._pending_since.items()):
+        for key, since in list(self._pending_since.items()):
             if now - since >= self._trace_ttl_s:
-                self._finish_trace(trace_id)
+                self._finish_trace(key)
 
     def _schedule(self) -> None:
         if self._queue and (self._drain_task is None or self._drain_task.done()):
@@ -232,7 +237,7 @@ class TracePipeline:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            self._drain_task = loop.create_task(self._drain())
+            self._drain_task = loop.create_task(self._drain(), context=Context())
 
     async def _drain(self) -> None:
         try:

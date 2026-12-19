@@ -348,7 +348,13 @@ class SummaryEntry:
 
 @dataclass(frozen=True, slots=True)
 class StructuredSummary:
-    """按文档要求的结构化摘要，不用"讨论了 X，准备继续"这种笼统文本。"""
+    """按文档要求的结构化摘要，不用"讨论了 X，准备继续"这种笼统文本。
+        decisions	已经做出的决策
+        verified_observations	已验证的观察结果
+        failed_attempts	已经失败的尝试
+        unresolved	尚未解决的问题
+        source_refs	对应的原始事件序号
+    """
 
     decisions: tuple[SummaryEntry, ...] = ()
     verified_observations: tuple[SummaryEntry, ...] = ()

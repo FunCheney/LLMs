@@ -42,6 +42,7 @@ from .observability import (
     trace_id_var,
 )
 from .semantics import SpanKind
+from .telemetry.scope import current_scope
 
 __all__ = [
     "InMemoryExporter",
@@ -110,6 +111,12 @@ class Span:
     kind: str = SpanKind.INTERNAL.value
     events: list[SpanEvent] = field(default_factory=list)
     sampled: bool = True
+    # An external trace ID may be reused across concurrent requests.
+    local_root_id: str = ""
+
+    @property
+    def group_key(self) -> tuple[str, str]:
+        return self.trace_id, self.local_root_id
 
     def add_event(self, name: str, **attributes: Any) -> None:
         """挂一个事件。属性里的 `None` 直接丢掉，避免看板里出现一堆 null。"""
@@ -240,6 +247,9 @@ async def span(
     )
 
     merged: dict[str, Any] = {**(attributes or {}), **extra}
+    scope = current_scope()
+    if scope is not None:
+        merged.update(scope.attributes())
     item = Span(
         trace_id=trace_id,
         span_id=new_span_id(),
@@ -252,6 +262,11 @@ async def span(
         kind=kind,
     )
 
+    outer = current_span()
+    if parent is None:
+        item.local_root_id = item.span_id
+    elif outer is not None and outer.trace_id == trace_id:
+        item.local_root_id = outer.local_root_id
     span_token = span_id_var.set(item.span_id)
     current_token = current_span_var.set(item)
     started = time.perf_counter()

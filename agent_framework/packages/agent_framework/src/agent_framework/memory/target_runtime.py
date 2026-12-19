@@ -216,6 +216,22 @@ def build_in_memory_target_runtime(
 
     生产接入：调用方实现 `MemoryStoreV2`（PG 六表，DDL 见 migrations.py）和
     短期四存储协议，然后直接构造 `TargetMemoryRuntime(...)`，本工厂不变。
+
+    TargetMemoryRuntime
+        │
+        ├── ShortTermMemory
+        │       ├── TaskState
+        │       ├── EventLog
+        │       ├── Summary
+        │       └── Checkpoint
+        │
+        └── VersionedMemory
+                ├── Semantic Memory
+                ├── Episodic Memory
+                ├── Procedural Memory
+                ├── Source / Evidence
+                ├── Revision
+                └── Derivation
     """
     long_store = InMemoryMemoryStoreV2()
     short_stores = InMemoryShortTermStores.create()

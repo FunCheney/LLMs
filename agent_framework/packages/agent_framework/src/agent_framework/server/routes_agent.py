@@ -163,6 +163,7 @@ async def run_agent(body: AgentRunRequest, request: Request) -> Response:
         finally:
             if not worker.done():
                 worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
 
     return StreamingResponse(
         frames(),

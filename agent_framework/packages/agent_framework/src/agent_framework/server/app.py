@@ -40,6 +40,7 @@ from agent_framework.server.routes_chat import router as chat_router
 from agent_framework.server.routes_task import make_task_handler
 from agent_framework.server.routes_task import router as task_router
 from agent_framework.session.base import SessionStore
+from agent_framework.telemetry import Recorder
 from agent_framework.tracing import TraceExporter, configure_exporter
 
 
@@ -51,6 +52,7 @@ def create_app(
     task_queue: TaskQueue | None = None,
     exporter: TraceExporter | None = None,
     agent_runtime: AgentRuntime | None = None,
+    recorder: Recorder | None = None,
 ) -> FastAPI:
     # 应用边界才配日志：库本身不擅自改宿主的 logging 配置。
     configure_logging()
@@ -95,7 +97,7 @@ def create_app(
     # W16：一份装配根产出 session store 与执行内核（含唯一注册表、审批门、护栏）。
     # 显式注入的 session_store / agent_runtime 仍有最高优先级，测试替身不受影响。
     stack = build_runtime_stack(
-        resolved_gateway, settings=settings, session_store=session_store
+        resolved_gateway, settings=settings, session_store=session_store, recorder=recorder
     )
     app.state.stack = stack
     app.state.checkpoint = stack.checkpoint

@@ -18,10 +18,9 @@ from ..semantics import (
     A_CHECKPOINT_ID,
     A_FINISH_REASON,
     A_STEP_INDEX,
-    SpanKind,
     step_name,
 )
-from ..tracing import span
+from ..telemetry.recorder import DecisionNode, decision_span, dispatch
 from .base import (
     STATUS_COMPLETED,
     STATUS_PARTIAL,
@@ -75,16 +74,18 @@ class ReActPlanner(PlannerBase):
             # §3.1 L2：一轮「思考—行动—观察」= 一个 step span。checkpoint 用
             # `trace_id:turn` 作逻辑回放点，接真实 Checkpoint 时只换 id、不换字段。
             bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
-            async with span(
+            node = DecisionNode("next_action", turn=self._trace.turns)
+            async with decision_span(
+                node,
                 step_name(self._trace.turns),
-                kind=SpanKind.AGENT,
-                attributes={
+                **{
                     A_STEP_INDEX: self._trace.turns,
                     A_CHECKPOINT_ID: current_checkpoint_id(),
                     A_FINISH_REASON: "completed",
                 },
             ) as step_span:
                 decision = await self._ask_next(self._state(task=task))
+                node.finish(decision.kind, tool=decision.tool if not decision.is_finish else "")
                 self._meter.charge_tokens(decision.tokens)
                 self._trace.tokens += decision.tokens
 
@@ -98,7 +99,8 @@ class ReActPlanner(PlannerBase):
                         answer="\n".join(answers),
                     )
 
-                record = await self.runner.run(decision)
+                with dispatch(node.action, current_checkpoint_id()):
+                    record = await self.runner.run(decision)
                 self._record(record)
                 step_span.attributes["tool.status"] = record.status
 

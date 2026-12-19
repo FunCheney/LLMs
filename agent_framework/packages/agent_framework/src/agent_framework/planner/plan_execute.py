@@ -17,18 +17,20 @@ from ..semantics import (
     A_CHECKPOINT_ID,
     A_FINISH_REASON,
     A_STEP_INDEX,
-    SpanKind,
     step_name,
 )
-from ..tracing import span
+from ..telemetry import Scope
+from ..telemetry.recorder import DecisionNode, decision_span, dispatch
 from .base import (
     STATUS_ABORTED,
     STATUS_COMPLETED,
     STATUS_PARTIAL,
+    Decision,
     Plan,
     PlannerBase,
     PlanStep,
     Reasoner,
+    StepRecord,
     StepRunner,
     StepStatus,
     TaskResult,
@@ -112,23 +114,32 @@ class PlanExecutePlanner(PlannerBase):
             # 决策阶段：串行问模型，保住 turn 序号、hook 顺序与 span 语义。
             # 真正并发的是工具执行——网络/检索 IO 才是延迟大头，模型决策并发
             # 只会让 trace 顺序变成非确定，收益却很小。
-            decided: list[tuple[PlanStep, Any, Any]] = []
+            batch_id = f"batch-{self._trace.turns + 1}"
+            decided: list[tuple[PlanStep, Decision, Scope | None, str]] = []
             for step in batch:
                 plan = plan.with_status(step.id, StepStatus.RUNNING)
                 self._trace.turns += 1
                 bind_checkpoint(f"{current_trace_id() or 'trace'}:{self._trace.turns}")
-                async with span(
+                node = DecisionNode(
+                    "next_action",
+                    turn=self._trace.turns,
+                    step=step.id,
+                    revision=self._trace.replans + 1,
+                    batch=batch_id,
+                )
+                async with decision_span(
+                    node,
                     step_name(self._trace.turns),
-                    kind=SpanKind.AGENT,
-                    attributes={
+                    **{
                         A_STEP_INDEX: self._trace.turns,
                         A_CHECKPOINT_ID: current_checkpoint_id(),
                         A_FINISH_REASON: "completed",
                     },
-                ) as step_span:
+                ):
                     decision = await self._ask_next(
                         self._state(task=task, step=step, done_goals=_done_goals(plan))
                     )
+                    node.finish(decision.kind, tool=decision.tool if not decision.is_finish else "")
                     self._meter.charge_tokens(decision.tokens)
                     self._trace.tokens += decision.tokens
                     if decision.is_finish:
@@ -136,32 +147,30 @@ class PlanExecutePlanner(PlannerBase):
                             answers.append(decision.text.strip())
                         plan = plan.with_status(step.id, StepStatus.DONE)
                     else:
-                        # 记下 span 引用：执行结果的状态要回写到这里。span 在
-                        # `async with` 退出后仍可写 attributes（对象未失效）。
-                        decided.append((step, decision, step_span))
+                        decided.append((step, decision, node.action, current_checkpoint_id()))
 
             if not decided:
                 continue
 
-            # 执行阶段：只有"全部不需人批"才并发。任何一步要人批就整批退回
-            # 串行——同时弹两个审批框会让审批归属点裂成两处（W10 红线）。
+            async def execute_one(
+                item: tuple[PlanStep, Decision, Scope | None, str],
+            ) -> StepRecord:
+                selected, choice, scope, checkpoint = item
+                with dispatch(scope, checkpoint):
+                    return await self.runner.run(choice, step_id=selected.id)
+
             can_parallel = len(decided) > 1 and all(
-                not self.runner.requires_human(decision.tool) for _, decision, _ in decided
+                not self.runner.requires_human(item[1].tool) for item in decided
             )
             if can_parallel:
-                jobs = [self.runner.run(decision, step_id=step.id) for step, decision, _ in decided]
-                records = await self._run_batch(jobs)
+                records = await self._run_batch([execute_one(item) for item in decided])
             else:
-                records = [
-                    await self.runner.run(decision, step_id=step.id)
-                    for step, decision, _ in decided
-                ]
+                records = [await execute_one(item) for item in decided]
 
-            # 结果阶段：按 decided 顺序落账，与并发完成顺序无关。
-            failed: tuple[PlanStep, Any, Any] | None = None
-            for (step, _, step_span), record in zip(decided, records, strict=True):
+            # Commit in plan order even if tools finished in reverse.
+            failed: tuple[PlanStep, StepRecord] | None = None
+            for (step, _, _, _), record in zip(decided, records, strict=True):
                 self._record(record)
-                step_span.attributes["tool.status"] = record.status
                 if record.status == "ok":
                     plan = plan.with_status(step.id, StepStatus.DONE)
                     continue
@@ -169,15 +178,14 @@ class PlanExecutePlanner(PlannerBase):
                 # 一批里多步失败只按第一个重规划：重规划的输入是整份 plan，
                 # 对第一个失败步重规划已经覆盖其余失败步的状态。
                 if failed is None:
-                    failed = (step, record, step_span)
+                    failed = (step, record)
 
             if failed is None:
                 continue
 
-            step, record, step_span = failed
+            step, record = failed
             # -- 失败：重规划（与单步路径同一套判据） --------------------------- #
             if self._meter.replans_exhausted():
-                step_span.attributes[A_FINISH_REASON] = "max_steps"
                 return self._partial(
                     task,
                     StopReason.MAX_REPLANS,
@@ -200,7 +208,6 @@ class PlanExecutePlanner(PlannerBase):
             # 阈值 3 看起来"更宽容"，实际会让第二次重复的那一轮**真的执行**，
             # 于是同一个失败被花两遍钱——而它的指纹早就告诉我们不会有新结果。
             if seen_plans[merged.fingerprint] >= 2:
-                step_span.attributes[A_FINISH_REASON] = "interrupted"
                 return self._partial(
                     task,
                     StopReason.PLAN_LOOP,

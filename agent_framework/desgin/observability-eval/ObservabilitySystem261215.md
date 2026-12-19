@@ -293,7 +293,7 @@ flowchart LR
 
 这样两者可以独立演进。
 
-目前的 [react.py (line 100)](../packages/agent_framework/src/agent_framework/planner/react.py#L100) 里就有一个非常适合做
+目前的 [react.py (line 100)](../../packages/agent_framework/src/agent_framework/planner/react.py#L100) 里就有一个非常适合做
 这类观测的场景，同一个工具失败后持续重试直到预算耗尽。
 
 ### 五、Context 可观测性是排查 Agent 问题的关键
@@ -519,7 +519,7 @@ class TaskOutcome(StrEnum):
 - Agent 为什么停止？
 - 用户的任务有没有真正完成？
 项目现在已经有 StopReason 和 TaskResult，这是很好的基础。
-但当前 [middleware.py (line 85)](../packages/agent_framework/src/agent_framework/server/middleware.py#L85) 中的根 Span 会
+但当前 [middleware.py (line 85)](../../packages/agent_framework/src/agent_framework/server/middleware.py#L85) 中的根 Span 会
 根据 HTTP 状态设置 finish_reason，这有可能把 HTTP 200 下的预算耗尽、部分完成等情况归类为 completed。
 
 ### 八、Evaluation 如何与可观测系统结合
@@ -915,11 +915,11 @@ telemetry_redaction_errors_total
 
 
 具体可以看到：
-- [observability.py](../packages/agent_framework/src/agent_framework/observability.py) 已经实现身份上下文、结构化请求日志和 Prompt 版本管理。
-- [tracing.py](../packages/agent_framework/src/agent_framework/tracing.py) 已经有 Span、Event、Exporter 抽象。
-- [semantics.py](../packages/agent_framework/src/agent_framework/semantics.py) 已经建立统一语义表。
-- [pipeline.py](../packages/agent_framework/src/agent_framework/exporters/pipeline.py) 已经有异步导出和尾部采样。
-- [trajectory_eval.py](../evals/scripts/w9/trajectory_eval.py) 已经有轨迹评测基础。
+- [observability.py](../../packages/agent_framework/src/agent_framework/observability.py) 已经实现身份上下文、结构化请求日志和 Prompt 版本管理。
+- [tracing.py](../../packages/agent_framework/src/agent_framework/tracing.py) 已经有 Span、Event、Exporter 抽象。
+- [semantics.py](../../packages/agent_framework/src/agent_framework/semantics.py) 已经建立统一语义表。
+- [pipeline.py](../../packages/agent_framework/src/agent_framework/exporters/pipeline.py) 已经有异步导出和尾部采样。
+- [trajectory_eval.py](../../evals/scripts/w9/trajectory_eval.py) 已经有轨迹评测基础。
 我不会推翻这些实现，而会分四个阶段推进。
 第一阶段：完善执行观测
 优先级 P0。
@@ -985,3 +985,22 @@ telemetry_redaction_errors_total
 └─────────────────────────────────────────────────────────┘
 
 ```
+
+### 总结
+
+Agent 的可观测性系统应该具备还原执行过程、解释可观察决策、验证任务结果、定位失败原因、支持回放实验的能力。
+
+从框架架构上，我最重视下面这五个核心对象。
+
+```text
+Run          一次任务经历了什么
+Span         每个操作是如何执行的
+Trajectory   Agent 做出了哪些决策和行动
+Snapshot     做出决策时拥有怎样的上下文和状态
+Evaluation   最终的决策与结果是否正确
+```
+
+其中，Trace 是执行视角，Trajectory 是行为视角，Snapshot 是状态视角，Evaluation 是质量视角，Run 将它们关联起来。
+
+对于现在这个框架，下一步投入的是 Run + Trajectory + ContextSnapshot 的统一数据模型。已有的 Trace 和 Langfuse 基础可以继续复用，
+这三个对象会直接决定后续能否实现高质量的 Agent 调试、评测以及回放系统。

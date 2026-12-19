@@ -97,7 +97,7 @@ pip install torchvision timm einops ftfy
 uv pip list | grep visual_bge
 
 # 在当前环境中添加依赖
-uv add --editable /Users/mico/AI/FlagEmbedding/research/visual_bge
+uv add --editable ../FlagEmbedding/research/visual_bge
 
 # 执行
 uv run python -c \                                                            

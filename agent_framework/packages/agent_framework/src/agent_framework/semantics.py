@@ -18,6 +18,20 @@ from __future__ import annotations
 from enum import StrEnum
 
 __all__ = [
+    "HTTP_STATUS",
+    "AGENT_ACTION",
+    "A_RECORDING_FAILED",
+    "A_EXECUTOR_CALLS",
+    "A_TOOL_SELECTED",
+    "A_DECISION_COUNT",
+    "A_DISPOSITION",
+    "A_STOP_REASON",
+    "A_RESULT_STATUS",
+    "A_DECISION_SPAN_ID",
+    "A_ACTION_ID",
+    "A_NODE_ID",
+    "A_EXECUTION_ID",
+    "A_RUN_KEY",
     "A_AGENT_NAME",
     "A_CHECKPOINT_ID",
     "A_FINISH_REASON",
@@ -87,6 +101,21 @@ def tool_name(name: str) -> str:
 
 
 # -- root / step 属性 ------------------------------------------------------- #
+
+A_RUN_KEY = "agent.run_key"
+A_EXECUTION_ID = "agent.execution_id"
+A_NODE_ID = "agent.node_id"
+A_ACTION_ID = "agent.action_id"
+A_DECISION_SPAN_ID = "agent.decision_span_id"
+A_RESULT_STATUS = "agent.result_status"
+A_STOP_REASON = "agent.stop_reason"
+A_DISPOSITION = "agent.disposition"
+A_DECISION_COUNT = "agent.decision_count"
+A_TOOL_SELECTED = "agent.tool_selected"
+A_EXECUTOR_CALLS = "agent.executor_calls"
+A_RECORDING_FAILED = "agent.recording_failed"
+AGENT_ACTION = "agent.action"
+HTTP_STATUS = "http.response.status_code"
 
 A_SESSION_ID = "session.id"
 A_USER_ID = "user.id"

@@ -49,6 +49,15 @@ from ..runtime.hooks import (
     make_hook_context,
 )
 from ..skills.executor import SkillExecutor, ToolExecution
+from ..telemetry import current_scope
+from ..telemetry.recorder import (
+    DecisionNode,
+    action_span,
+    active,
+    arguments_observed,
+    decision_span,
+    executor_started,
+)
 from .controls import (
     OWNER_CODE,
     AutonomyBudget,
@@ -568,6 +577,19 @@ class StepRunner:
         所以结构化出口单独给一个方法，需要的人自己接。
         """
 
+        async with action_span(decision.tool, step_id):
+            record, payload = await self._execute_action(decision, step_id)
+            recording, scope = active(), current_scope()
+            if recording and scope:
+                recording.finish_action(
+                    scope, "replayed" if record.replayed else record.status,
+                    record.code, record.replayed, record.observation,
+                )
+            return record, payload
+
+    async def _execute_action(
+        self, decision: Decision, step_id: str
+    ) -> tuple[StepRecord, dict[str, Any] | None]:
         # 查一次矩阵，是为了让"模型拥有这两项"在代码里有落脚点，
         # 而不是只写在文档的表格里。
         tool_owned_by_model = self._controls.model_may_decide("调用哪个工具")
@@ -578,12 +600,14 @@ class StepRunner:
             )
 
         self._seq += 1
+        index = self._seq
         call = ToolCall(
-            id=f"plan-{self._seq}",
+            id=f"plan-{index}",
             name=decision.tool,
             arguments=dict(decision.arguments),
         )
         digest = args_digest(call.arguments)
+        arguments_observed(digest)
 
         # W17：续跑跳过。已完成步按 (tool, args_digest) 命中就返回一条
         # replayed 记录，不碰 executor——副作用和账单都不重复。放在审批之前：
@@ -601,7 +625,7 @@ class StepRunner:
             )
             return (
                 StepRecord(
-                    index=self._seq,
+                    index=index,
                     step_id=step_id,
                     tool=decision.tool,
                     args_digest=digest,
@@ -625,7 +649,7 @@ class StepRunner:
                     request = await self._approval.guard_execute(
                         skill,
                         call.arguments,
-                        summary=f"agent 步骤 {step_id or self._seq}：{call.name}",
+                        summary=f"agent 步骤 {step_id or index}：{call.name}",
                     )
                 except ApprovalRequired as exc:
                     # W17：把"需要人批"推给前端与断点。事件里只带 id 和摘要，
@@ -665,10 +689,11 @@ class StepRunner:
                     tool=decision.tool,
                     subject=self._principal.subject_id if self._principal else "",
                     decision=decision,
-                    data={"args_digest": digest, "step_index": self._seq},
+                    data={"args_digest": digest, "step_index": index},
                 ),
                 report=self._hook_report,
             )
+        executor_started()
         execution: ToolExecution = await self._executor.execute(
             call,
             principal=self._principal,
@@ -687,7 +712,7 @@ class StepRunner:
             )
         )
         record = StepRecord(
-            index=self._seq,
+            index=index,
             step_id=step_id,
             tool=decision.tool,
             args_digest=digest,
@@ -709,7 +734,7 @@ class StepRunner:
                     record=record,
                     data={
                         "args_digest": digest,
-                        "step_index": self._seq,
+                        "step_index": index,
                         "status": record.status,
                         "code": record.code,
                     },
@@ -1013,6 +1038,13 @@ class PlannerBase:
         return decision
 
     async def _propose(self, task: str, *, max_steps: int) -> Plan:
+        node = DecisionNode("propose_plan", revision=1)
+        async with decision_span(node, "planner.propose_plan"):
+            result = await self._propose_impl(task, max_steps=max_steps)
+            node.finish("plan", digest=result.fingerprint)
+            return result
+
+    async def _propose_impl(self, task: str, *, max_steps: int) -> Plan:
         """`propose_plan` 的唯一包装：两种编排共用，hook 只在一处发射。"""
 
         if self._hooks is not None:
@@ -1051,9 +1083,22 @@ class PlannerBase:
         `StepRunner._seq` 在 `await` 之前自增，单线程事件循环下无竞态；
         但 `record.index` 反映的是**发起顺序**而非完成顺序——并发下这是预期的。
         """
-        return list(await asyncio.gather(*jobs))
+        # Drain siblings before closing the execution and its root span.
+        tasks = [asyncio.ensure_future(job) for job in jobs]
+        try:
+            return list(await asyncio.gather(*tasks))
+        except BaseException:
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     async def _replan(self, plan: Plan, failed: PlanStep) -> Plan:
+        node = DecisionNode("replan", step=failed.id, revision=self._trace.replans + 1)
+        async with decision_span(node, "planner.replan"):
+            result = await self._replan_impl(plan, failed)
+            node.finish("plan", digest=result.fingerprint)
+            return result
+
+    async def _replan_impl(self, plan: Plan, failed: PlanStep) -> Plan:
         """`replan` 的唯一包装。"""
 
         if self._hooks is not None:
@@ -1079,6 +1124,13 @@ class PlannerBase:
         return new_plan
 
     async def _compose(self, *, task: str, done_goals: Sequence[str]) -> Decision:
+        node = DecisionNode("compose", turn=self._trace.turns + 1)
+        async with decision_span(node, "planner.compose"):
+            result = await self._compose_impl(task=task, done_goals=done_goals)
+            node.finish(result.kind)
+            return result
+
+    async def _compose_impl(self, *, task: str, done_goals: Sequence[str]) -> Decision:
         self._trace.turns += 1
         state = self._state(task=task, done_goals=done_goals)
         if self._hooks is not None:

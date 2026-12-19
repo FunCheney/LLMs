@@ -12,8 +12,8 @@
 `reasoner` 仍可注入，测试与离线演示用 ScriptedReasoner / PolicyReasoner，不碰真模型。
 `planner_factory` 让上层换编排范式（ReAct / PlanExecute / 自定义），默认 PlanExecute。
 
-观测语义（W13）完全保留：`agent.run` root 由 middleware 或队列开，这里只写
-finish_reason / total_* 聚合属性；每轮 step 与 tool 由 planner / executor 开。
+观测复用 middleware / 队列的 agent.run，独立调用由 Runtime 补根。
+每次执行独立绑定 Recording，Planner 与 StepRunner 记录决策和动作。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
-from ..guardrails.hitl import ApprovalGate
+from ..guardrails.hitl import ApprovalGate, ApprovalRequired
 from ..guardrails.pipeline import GuardrailPipeline
 from ..llm.client import LLMGateway
 from ..llm.types import Message, MessageRole
@@ -52,6 +52,8 @@ from ..session.base import SessionStore, resolve_request_id, validate_session_id
 from ..skills.executor import SkillExecutor
 from ..skills.loader import SkillRegistry
 from ..skills.servers import fetch_client, search_client
+from ..telemetry import NoopRecorder, Recorder
+from ..telemetry.recorder import Recording, execution_scope
 from ..tracing import current_span
 
 __all__ = ["AgentRuntime", "build_agent_runtime"]
@@ -100,6 +102,7 @@ class AgentRuntime:
     # 独立步骤。自定义规划器须覆写 configure_parallel 才响应（基类是空实现）。
     parallel_tools: bool = False
     max_parallel: int = 4
+    recorder: Recorder = field(default_factory=NoopRecorder)
 
     @staticmethod
     def _render_history(messages: list[Message]) -> str:
@@ -150,23 +153,48 @@ class AgentRuntime:
         # principal 按请求注入（鉴权中间件放 request.state）；不传用构造默认值。
         # 绝不把请求主体写回 self：runtime 是进程级单例，写回会串号。
         effective_principal = principal if principal is not None else self.principal
+        internal_id = run_id or f"run_{uuid4().hex[:12]}"
+        recording = Recording(
+            self.recorder, internal_id, effective_principal.subject_id, session_id
+        )
+        async with execution_scope(recording):
+            return await self._execute(
+                task,
+                max_steps,
+                session_id,
+                effective_principal,
+                internal_id if self.checkpoint or run_id else "",
+                resume,
+                events,
+                recording,
+            )
+
+    async def _execute(
+        self,
+        task: str,
+        max_steps: int | None,
+        session_id: str | None,
+        effective_principal: Principal,
+        resolved_run_id: str,
+        resume: bool,
+        events: AgentEventSink | None,
+        recording: Recording,
+    ) -> TaskResult:
         reasoner = self.reasoner if self.reasoner is not None else LLMReasoner(client=self.gateway)
 
         # W17：一条事件流，两个消费者。checkpoint 没开时不建投影器，也不构造
         # 任何事件对象——W13–W16 的热路径保持原样。
-        resolved_run_id = run_id or (f"run_{uuid4().hex[:12]}" if self.checkpoint else "")
         projector: RunProjector | None = None
         skip: frozenset[str] = frozenset()
         if self.checkpoint is not None:
             projector, skip = RunProjector.start(
                 self.checkpoint, resolved_run_id, task, resume=resume
             )
+        recording.mode = "resume" if projector and projector.resumed else "new"
         # 单次运行的 sink 优先于实例级 sink：SSE 每次请求都有自己的队列。
         request_sink = events if events is not None else self.events
         sink: AgentEventSink | None = (
-            FanoutSink.of(request_sink, projector)
-            if projector is not None
-            else request_sink
+            FanoutSink.of(request_sink, projector) if projector is not None else request_sink
         )
         await self._emit(
             sink,
@@ -220,6 +248,7 @@ class AgentRuntime:
             observation_window=8,
         )
         # 构造后再绑定：不碰 planner_factory 的签名，自定义规划器不会被新参数炸掉。
+        recording.planner = type(planner).__name__
         if sink is not None and hasattr(planner, "bind_events"):
             planner.bind_events(sink)
         # W18：hook 同样构造后绑定；`bind_hooks` 会下传到 runner，覆盖七个点。
@@ -247,6 +276,9 @@ class AgentRuntime:
                     cost_of=lambda outcome: outcome.trace.cost,
                 )
                 result = guarded.value
+        except ApprovalRequired:
+            # The projector has already saved WAITING_APPROVAL.
+            raise
         except RunCancelled:
             # 取消不是故障：已经做完的步骤留着，后面的不再启动。
             result = TaskResult(
@@ -281,6 +313,7 @@ class AgentRuntime:
             )
             raise
 
+        recording.status, recording.reason = result.status, result.stop_reason
         result.run_id = resolved_run_id
         if self.hooks is not None:
             await self.hooks.emit(
@@ -350,6 +383,7 @@ def build_agent_runtime(
     hooks: HookRegistry | None = None,
     parallel_tools: bool = False,
     max_parallel: int = 4,
+    recorder: Recorder | None = None,
 ) -> AgentRuntime:
     """装配默认只读运行时。
 
@@ -391,4 +425,5 @@ def build_agent_runtime(
         hooks=hooks,
         parallel_tools=parallel_tools,
         max_parallel=max_parallel,
+        recorder=recorder if recorder is not None else NoopRecorder(),
     )

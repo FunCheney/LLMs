@@ -236,13 +236,13 @@ class LangfuseExporter:
         v4 不再有独立的 trace 实体，trace 就是共享 traceId 的 observation 集合。
         """
 
-        grouped: dict[str, list[Span]] = {}
+        grouped: dict[tuple[str, str], list[Span]] = {}
         for item in spans:
-            grouped.setdefault(item.trace_id, []).append(item)
+            grouped.setdefault(item.group_key, []).append(item)
 
         resource_spans: list[dict[str, Any]] = []
 
-        for trace_id, items in grouped.items():
+        for (trace_id, _), items in grouped.items():
             root = next(
                 (item for item in items if item.parent_span_id is None),
                 min(items, key=lambda span: span.started_at),

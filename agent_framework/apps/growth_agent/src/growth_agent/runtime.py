@@ -39,13 +39,13 @@ def _build_answerer_blocking(settings: Settings, gateway: LLMGateway) -> tuple[A
 
     from growth_agent.rag import build_runtime
 
-    runtime = build_runtime(settings)
+    rag_runtime = build_runtime(settings)
 
     memory_runtime = None
     if settings.memory == "governed":
         # 复用 dense 检索器的 embedder（bge-m3 已经加载过一次）。
         # sparse 模式没有 embedder：记忆链路降级关闭并打 WARNING。
-        embedder = getattr(getattr(runtime.retriever, "_inner", None), "embedder", None)
+        embedder = getattr(getattr(rag_runtime.retriever, "_inner", None), "embedder", None)
         if embedder is None:
             import logging
 
@@ -65,9 +65,9 @@ def _build_answerer_blocking(settings: Settings, gateway: LLMGateway) -> tuple[A
                 )
 
     answerer = KnowledgeAnswerer(
-        runtime.pipeline, gateway, settings=settings, memory=memory_runtime
+        rag_runtime.pipeline, gateway, settings=settings, memory=memory_runtime
     )
-    return runtime, answerer, memory_runtime
+    return rag_runtime, answerer, memory_runtime
 
 
 async def ensure_answerer(app: FastAPI) -> KnowledgeAnswerer:
@@ -87,7 +87,7 @@ async def ensure_answerer(app: FastAPI) -> KnowledgeAnswerer:
         settings: Settings = app.state.settings
         gateway: LLMGateway = app.state.gateway
         try:
-            runtime, answerer, memory_runtime = await asyncio.to_thread(
+            rag_runtime, answerer, memory_runtime = await asyncio.to_thread(
                 _build_answerer_blocking, settings, gateway
             )
         except ImportError as exc:
@@ -101,7 +101,7 @@ async def ensure_answerer(app: FastAPI) -> KnowledgeAnswerer:
                 f"检索链路加载失败：{exc} 设 RAG_ROOT 指向 rag_mvp 仓库根后重试。"
             ) from exc
 
-        app.state.rag = runtime
+        app.state.rag = rag_runtime
         app.state.answerer = answerer
         app.state.memory = memory_runtime
         # W16：记忆也是惰性组件，建好后登记到装配根的单一槽位。

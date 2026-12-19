@@ -30,6 +30,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Protocol
 
+from ..telemetry import current_scope
+from ..telemetry.recorder import checkpoint_saved
 from .model import Run, RunState, is_terminal, utcnow
 from .resume import interrupted_steps
 
@@ -229,6 +231,8 @@ class RunProjector:
 
     run: Run
     store: CheckpointStore
+    resumed: bool = False
+    _action_steps: dict[str, str] = field(default_factory=dict, repr=False)
     _started: dict[str, datetime] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -264,7 +268,7 @@ class RunProjector:
                 run.mark_step(_RUN_STEP_ID, RunState.RUNNING, reason="resumed")
             run.note("resumed", data={"skipped": sorted(skip)})
             store.save(run)
-            return cls(run=run, store=store), skip
+            return cls(run=run, store=store, resumed=True), skip
 
         run = Run(run_id=run_id, goal=task)
         run.start()
@@ -303,6 +307,13 @@ class RunProjector:
             self.run.note(event.type.value, step_id=event.step_id or None, data=event.data)
 
         self.store.save(self.run)
+        scope = current_scope()
+        linked = self._action_steps.get(scope.action_id, "") if scope else ""
+        attempt = self.run.step(linked).last_attempt() if (
+            linked and event.type is AgentEventType.TOOL_FINISHED
+        ) else None
+        checkpoint_saved(self.run.state.value, self.run.events[-1].seq if self.run.events else 0,
+                         linked, attempt.n if attempt else None)
 
     # -- 内部 ------------------------------------------------------------- #
 
@@ -310,6 +321,10 @@ class RunProjector:
         # ReAct 没有计划 step id，同一个工具会被调多次。只用工具名当 id 会让
         # 第二次调用撞上一个 COMPLETED 的步（非法迁移）——把参数指纹拼进去，
         # 既与 `replay_keys` 同一口径，也让"同工具不同参数"在时间线上分成两步。
+        scope = current_scope()
+        action = scope.action_id if scope else ""
+        if action and action in self._action_steps:
+            return self._action_steps[action]
         step_id = event.step_id
         if not step_id:
             digest = str(event.data.get("args_digest") or "")
@@ -318,6 +333,12 @@ class RunProjector:
                 if event.tool and digest
                 else (event.tool or f"step-{len(self.run.steps) + 1}")
             )
+        if action:
+            # Repeated decisions may target a terminal step. Keep its history intact.
+            previous = self.run.find_step(step_id)
+            if previous is not None and is_terminal(previous.state):
+                step_id = f"{step_id}#{len(self.run.steps) + 1}"
+            self._action_steps[action] = step_id
         if self.run.find_step(step_id) is None:
             self.run.add_step(
                 step_id,
