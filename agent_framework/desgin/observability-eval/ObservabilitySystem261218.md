@@ -2,11 +2,11 @@
 
 设计产物
 
-| 文件 | 内容 |
-|---|---|
-| [统一数据模型与接入设计](./desgin/run-observability/README.md) | 完整架构、数据模型、生命周期、代码接入点、存储与验收方案 |
-| [schema.sql](./desgin/run-observability/schema.sql) | 8 张核心数据表、2 个查询视图、主外键与唯一性约束 |
-| [verify.py](./desgin/run-observability/verify.py) | 可独立运行的数据模型验证程序 |
+| 文件                                         | 内容 |
+|--------------------------------------------|---|
+| [统一数据模型与接入设计](./run-observability/统一数据模型与接入设计.md)        | 完整架构、数据模型、生命周期、代码接入点、存储与验收方案 |
+| [schema.sql](./run-observability/schema.sql) | 8 张核心数据表、2 个查询视图、主外键与唯一性约束 |
+| [verify.py](./run-observability/verify.py) | 可独立运行的数据模型验证程序 |
 
 
 下面讲一下核心设计，以及为什么针对你目前的框架做这些选择。
