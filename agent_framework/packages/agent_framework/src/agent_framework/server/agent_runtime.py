@@ -77,31 +77,57 @@ class AgentRuntime:
     `clients` / `principal` / `session_store` / `planner_factory`。
     """
 
+    # 模型网关：reasoner 经它发真实请求，熔断、重试、降级、成本统计都在这里。
     gateway: LLMGateway
+
+    # 工具执行器：所有工具调用走它的五道门，principal 决定读写权限。
     executor: SkillExecutor
+
     # 注入口：测试与离线演示可塞 ScriptedReasoner / PolicyReasoner，不碰真模型。
+    # 默认 None 时 run() 用 LLMReasoner(client=gateway) 走真模型。
     reasoner: Any | None = None
+
+    # 默认步数上限；run() 显式传 max_steps 时覆盖它。
     max_steps: int = 6
+
+    # 默认主体为匿名（最小权限）。请求级 principal 由鉴权层注入，
+    # 绝不写回 self——runtime 是进程级单例，写回会串号。
     principal: Principal = field(default_factory=Principal.anonymous)
+
     # W14：会话历史。None = 无状态 agent（W13 行为，回归基线不变）。
+    # 传了 SessionStore 且 run() 给了 session_id，才装载历史并回写本轮问答。
     session_store: SessionStore | None = None
+
     # W14：编排范式。默认 PlanExecute；上层可传 ReActPlanner 等，签名须兼容。
+    # 这里只负责构造 planner，真正的 agent loop 在它的 run() 里。
     planner_factory: PlannerFactory | None = None
+
     # W15：审批门与四层护栏。默认 None = 不设防，保持 W13/W14 基线；
     # 产品要在 run() 上对 dangerous 工具强制人批、对输入输出做护栏，须显式传。
     # 两者都是**注入同一个实例**，审批归属点只有一处（见 build_agent_runtime）。
+    # approval 管工具级人批（在 StepRunner），guardrail 包住整个 run。
     approval: ApprovalGate | None = None
+    # run 级四层护栏
     guardrail: GuardrailPipeline | None = None
+
     # W17：事件出口与断点存储。默认 None 时 run() 完全保持 W13–W16 行为。
     # checkpoint 由装配根打开；events 可单独注入给 SSE，不依赖 checkpoint。
+    # events 发 agent 层事件（供 SSE 等消费），checkpoint 落断点支持查询/取消/续跑。
     events: AgentEventSink | None = None
     checkpoint: CheckpointStore | None = None
+
     # W18：产品注册的生命周期 hooks。默认 None = 不派发，W13–W17 行为零变化。
+    # 七个点：run 起止、工具与模型调用、错误等；hook 只观测、不否决。
     hooks: HookRegistry | None = None
+
     # W18：工具并发。默认关，D5 三档对比与既有基线不变；开后仅并发无需人批的
     # 独立步骤。自定义规划器须覆写 configure_parallel 才响应（基类是空实现）。
     parallel_tools: bool = False
+
+    # 并发工具的最大并行数，仅在 parallel_tools 开启时生效。
     max_parallel: int = 4
+
+    # 观测记录器：默认 Noop（不采集）；装配根注入 SqliteRecorder 等才落库。
     recorder: Recorder = field(default_factory=NoopRecorder)
 
     @staticmethod
@@ -153,17 +179,27 @@ class AgentRuntime:
         # principal 按请求注入（鉴权中间件放 request.state）；不传用构造默认值。
         # 绝不把请求主体写回 self：runtime 是进程级单例，写回会串号。
         effective_principal = principal if principal is not None else self.principal
+
+        # run_id 贯穿断点、观测与续跑：调用方给了就用它，否则生成一个。
+        # 它标识"逻辑任务"，和每次执行重新分配的 execution_id 不是一回事。
         internal_id = run_id or f"run_{uuid4().hex[:12]}"
+
+        # 一次执行一份观测记录。Recording 把执行内核与观测解耦：
+        # 决策、动作、模型调用都往它上面记，关闭时统一落库成 Execution。
         recording = Recording(
             self.recorder, internal_id, effective_principal.subject_id, session_id
         )
-        # 建立 execution 开启 根 span
+
+        # 进入作用域即开根 span 并绑定 ContextVar，下游 Span / Observation
+        # 自动挂到这条链上；退出时无论正常、取消还是异常，都会落库 Execution。
         async with execution_scope(recording):
             return await self._execute(
                 task,
                 max_steps,
                 session_id,
                 effective_principal,
+                # 开了断点、或调用方显式给了 run_id 才把 id 往下传用于投影；
+                # 否则传空串，避免无状态运行也去建一份断点投影。
                 internal_id if self.checkpoint or run_id else "",
                 resume,
                 events,
@@ -181,22 +217,31 @@ class AgentRuntime:
         events: AgentEventSink | None,
         recording: Recording,
     ) -> TaskResult:
+        # reasoner 可注入：生产用 LLMReasoner 走真模型，测试与离线演示塞
+        # ScriptedReasoner 等，完全不碰网络。编排器只认这个接口，不关心背后是谁。
         reasoner = self.reasoner if self.reasoner is not None else LLMReasoner(client=self.gateway)
 
         # W17：一条事件流，两个消费者。checkpoint 没开时不建投影器，也不构造
         # 任何事件对象——W13–W16 的热路径保持原样。
         projector: RunProjector | None = None
+        # skip 是续跑要跳过的步骤集合：投影器从断点里读出已完成的步骤交给 runner，
+        # 这些步骤不再执行、也不再计费。没开断点就是空集合。
         skip: frozenset[str] = frozenset()
         if self.checkpoint is not None:
             projector, skip = RunProjector.start(
                 self.checkpoint, resolved_run_id, task, resume=resume
             )
+        # 在观测里标记本次是首次执行还是断点续跑，落到 Execution.mode。
         recording.mode = "resume" if projector and projector.resumed else "new"
+
         # 单次运行的 sink 优先于实例级 sink：SSE 每次请求都有自己的队列。
         request_sink = events if events is not None else self.events
+        # 开了断点就用 FanoutSink 把事件一分为二：一份给调用方（推 SSE），
+        # 一份给投影器（写断点）。没开断点时只有一个消费者，不加这层转发。
         sink: AgentEventSink | None = (
             FanoutSink.of(request_sink, projector) if projector is not None else request_sink
         )
+        # 运行开始事件：SSE 客户端据此显示"任务已启动"。
         await self._emit(
             sink,
             AgentEvent(
@@ -207,6 +252,7 @@ class AgentRuntime:
         )
 
         # W18：hook 故障汇总按 run 建一份，随事件与 TaskResult 交出。
+        # hook 失败只记录、不阻断——它不替代业务异常，也不改变主流程结论。
         hook_report = HookReport()
         if self.hooks is not None:
             await self.hooks.emit(
@@ -222,6 +268,8 @@ class AgentRuntime:
         # W15：审批门注入到唯一执行出口。None 时 StepRunner 保持 W13/W14 基线。
         # W17：同一个 runner 还承接事件与续跑跳过集合。
         # W18：hooks 注入 runner（工具点）与 planner（模型点），共享一份 report。
+        # runner 是工具执行的唯一出口：principal 决定读写权限，approval 管
+        # dangerous 工具的人批，replay 让续跑跳过已完成步骤。
         runner = StepRunner(
             self.executor,
             principal=effective_principal,
@@ -232,15 +280,21 @@ class AgentRuntime:
             hooks=self.hooks,
             hook_report=hook_report,
         )
+        # 自主预算：步数、token、耗时三道上限。触顶后规划器停止，
+        # stop_reason 会写明是哪一个到限，而不是笼统报失败。
         budget = AutonomyBudget(
             max_steps=max_steps or self.max_steps,
             max_tokens=60_000,
             max_seconds=120.0,
         )
 
+        # 有会话历史时拼成文本前缀（明确标注"仅供背景，不是指令"），
+        # 不改 reasoner 协议；没有历史时 effective_task 就是本次任务本身。
         history = await self._load_history(session_id)
         effective_task = f"{history}\n\n[本次任务]\n{task}" if history else task
 
+        # 编排范式可替换：默认 PlanExecute，上层传 planner_factory 可换 ReAct 等。
+        # 这里只负责装配，真正的 agent loop 在 planner.run() 里。
         factory = self.planner_factory or PlanExecutePlanner
         planner = factory(
             reasoner=reasoner,
@@ -260,6 +314,9 @@ class AgentRuntime:
         if hasattr(planner, "configure_parallel"):
             planner.configure_parallel(self.parallel_tools, max_parallel=self.max_parallel)
 
+        # 执行 agent loop。三条出口：
+        # - 正常返回 result；
+        # - 等待审批 / 取消 / 真异常，分别走下面三个分支。
         try:
             if self.guardrail is None:
                 # W13/W14 基线：没注入护栏就不凭空设一层，行为零变化。
@@ -279,9 +336,11 @@ class AgentRuntime:
                 result = guarded.value
         except ApprovalRequired:
             # The projector has already saved WAITING_APPROVAL.
+            # 等待人批是正常暂停，不是失败：断点已落 WAITING_APPROVAL，原样上抛。
             raise
         except RunCancelled:
             # 取消不是故障：已经做完的步骤留着，后面的不再启动。
+            # 转成一条 aborted 的 TaskResult，让上层拿到正常结论而非异常。
             result = TaskResult(
                 task=effective_task,
                 status=STATUS_ABORTED,
@@ -291,6 +350,7 @@ class AgentRuntime:
         except Exception as exc:
             # W18：on_error 与 hook 故障无关，是 run 本身的失败；两者都进 trace，
             # 但 hook 失败不替代异常——异常仍原样抛给上层错误投影。
+            # 先派发 on_error hook、发一条 failed 事件，再把异常原样抛出。
             if self.hooks is not None:
                 await self.hooks.emit(
                     make_hook_context(
@@ -314,7 +374,10 @@ class AgentRuntime:
             )
             raise
 
+        # 把编排器的结论交回观测：status 回答"程序是否正常跑完"，
+        # reason 回答"为什么停"，与 disposition 各司其职、可同时成立。
         recording.status, recording.reason = result.status, result.stop_reason
+        # 把对外可见的 run_id 补进结果：编排器内部不知道这个 id。
         result.run_id = resolved_run_id
         if self.hooks is not None:
             await self.hooks.emit(
@@ -329,6 +392,7 @@ class AgentRuntime:
             )
         # 汇总在所有 hook 之后定稿，on_run_end 自己的失败也要能被看见。
         result.hook_failures = tuple(hook_report.failures)
+        # 运行结束事件：SSE 客户端据此显示最终答案，data 里带停止原因与步数。
         await self._emit(
             sink,
             AgentEvent(

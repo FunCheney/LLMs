@@ -151,10 +151,15 @@ def _result_payload(result: Any, request_id: str) -> dict[str, Any]:
 
 @router.post("/v1/agent/run")
 async def run_agent(body: AgentRunRequest, request: Request) -> Response:
+    # 从应用状态和请求上下文取三样东西：执行内核、认证主体、请求关联 id。
+    # principal 由认证中间件写进 request.state，不能读请求体——否则调用方
+    # 可以自己声明身份，拿到越权的工具权限。
     runtime = _runtime(request)
     principal = _principal(request)
-    # 生成 requestId
     request_id = current_request_id()
+
+    # 同步与流式共用同一份调用参数：两条分支的执行语义完全一致，
+    # 差别只在结果怎么交付（一次性 JSON 还是逐帧 SSE）。
     kwargs: dict[str, Any] = {
         "max_steps": body.max_steps,
         "session_id": body.session_id,
@@ -164,27 +169,35 @@ async def run_agent(body: AgentRunRequest, request: Request) -> Response:
     }
 
     if not body.stream:
+        # 同步：等整轮 agent loop 跑完，一次性返回完整结果。
         result = await runtime.run(body.task, **kwargs)
         return JSONResponse(_result_payload(result, request_id))
 
-    # 流式：执行在后台 task 里跑，事件经队列推给 SSE 生成器。
-    # request_id 在进生成器前固定：contextvar 在后台 task 里虽然可见，
-    # 但显式捕获能避免以后换成真后台进程时静默丢号。
+    # 流式：agent loop 放到后台任务里跑，它产出的事件经队列喂给 SSE 生成器。
+    # 客户端因此能立刻收到"正在思考 / 准备调工具 / 等待审批"等中间进度，
+    # 不必等到整轮结束。request_id 在进生成器前固定：contextvar 在后台任务
+    # 里虽然可见，但显式捕获能避免以后换成真后台进程时静默丢号。
     queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
 
+    # sink 是交给 Runtime 的事件出口，每产出一个事件就塞进队列。
     async def sink(event: AgentEvent) -> None:
         await queue.put(event)
 
+    # 协程里的赋值传不到外层，用字典把最终结果或异常带出 produce()。
     outcome: dict[str, Any] = {}
 
     async def produce() -> None:
         try:
             outcome["result"] = await runtime.run(body.task, events=sink, **kwargs)
         except BaseException as exc:
+            # 连 CancelledError 一起接住：客户端断线时也要走 finally 放哨兵，
+            # 否则下面的消费者会永远卡在 queue.get()。
             outcome["error"] = exc
         finally:
+            # None 是结束哨兵：告诉消费者"事件流到此为止，该读 outcome 了"。
             queue.put_nowait(None)
 
+    # 启动后台任务。注意此时并没有 await 它，真正的执行与下面的流式读取并行。
     worker = asyncio.create_task(produce())
 
     async def frames() -> AsyncIterator[str]:
@@ -195,6 +208,8 @@ async def run_agent(body: AgentRunRequest, request: Request) -> Response:
                     break
                 yield encode_agent_event(event, request_id=request_id)
 
+            # 事件流结束后补一帧终态：成功给 result，失败给 error。
+            # 少了这帧，客户端只能靠连接关闭猜结果，拿不到 run_id 和 trace_id。
             payload: dict[str, Any]
             if "error" in outcome:
                 payload = {
@@ -210,6 +225,9 @@ async def run_agent(body: AgentRunRequest, request: Request) -> Response:
                 }
             yield f"event: {payload['type']}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
         finally:
+            # 客户端断线会让生成器提前退出，此时后台任务可能还没跑完。
+            # 必须取消并等它收尾，否则 agent loop 变成没人管的孤儿协程，
+            # 继续烧 token、写断点、占连接。
             if not worker.done():
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
