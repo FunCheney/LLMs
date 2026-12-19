@@ -1,26 +1,23 @@
-"""trace 的最小骨架（W2 D3）+ 四级语义（W13 / ADR-W13-01）。
+"""轻量 trace 骨架与四级语义。
 
-为什么不上 OpenTelemetry
------------------------
-本周只需要回答一个问题：**一条请求能不能追到它内部每一次 LLM 调用**。
-OTel 带来的是 sampler / batch processor / 跨进程 context propagation 那一整套，
-W3 接 Langfuse 之前都属于"为还没出现的问题付复杂度"。
-W13 把 §3.1 的四级 **语义** 落到了这套轻量 Span 上，但依旧不引 OTel SDK：
-是否引入由 `OpenTelemetry.md` §10 检查单裁决。
+不引入 OpenTelemetry SDK：这里只回答"一次请求能不能追到内部每一次模型调用"。
+OTel 带来的是 sampler / batch processor / 跨进程传播那一整套部署面，
+当前阶段用不上。四级语义直接落在 Span 上，导出时由 exporters 映射到
+Langfuse / OTLP 等后端。
 
-所以这里只做四件克制的事：
+库本身只做四件事：
 
-1. 字段先定死（`trace_id / span_id / parent_span_id / latency_ms / attributes`），
-   W3 换 `LangfuseExporter` 时业务代码一行都不用动。W13 追加 `kind / events / sampled`，
-   是上位文档 §3.1/§3.2 的硬要求（ADR-W13-01 决策 1/3），语义名只从 `semantics.py` 取；
-2. exporter 用协议 + 模块级单例，默认 `NoopExporter` —— **库不擅自连外部服务**；
-3. `span()` 用 `try/finally` 保证异常路径也 export：失败调用恰恰是最需要 trace 的那批，
+1. 结构字段固定（`trace_id / span_id / parent_span_id / latency_ms / attributes`），
+   语义类型、Span Events 与采样裁决也在 Span 上；语义名只从 `semantics.py` 取，
+   不为单个指标加字段；
+2. exporter 是协议 + 模块级单例，默认 `NoopExporter` —— **库不擅自连外部服务**；
+3. `span()` 用 `try/finally` 保证异常路径也导出：失败调用恰恰最需要 trace，
    静默丢掉等于把"为什么这次 502"永远埋在日志里；
-4. `add_event()` 往**当前** span 挂事件，护栏 / HITL 链路不必为了打事件而持有 span 对象；
-   没有当前 span 时静默跳过，绝不把观测动作变成业务异常。
+4. `add_event()` 往**当前** Span 挂事件，调用方不必为了打事件而持有 Span 对象；
+   没有当前 Span 时静默跳过，绝不把观测动作变成业务异常。
 
-非阻塞由 `exporters/pipeline.py::TracePipeline` 负责：`_safe_export` 仍 await 一次
-`export()`，但 pipeline 的 `export()` 只入队、立即返回，网络 POST 在后台 drain 里做。
+非阻塞由 `exporters/pipeline.py::TracePipeline` 负责：`_safe_export()` 仍 await
+一次 `export()`，但 pipeline 只入队、立即返回，网络 POST 在后台 drain 里做。
 """
 
 from __future__ import annotations
@@ -67,55 +64,85 @@ def new_span_id() -> str:
 
 @dataclass(slots=True)
 class SpanEvent:
-    """Span 上的一个时间点标记（§3.2）。
+    """Span 上的一个时间点标记，只回答"什么时候发生了什么"。
 
-    刻意不放正文：事件只回答"什么时候发生了什么"，完整内容在 attributes / 日志里。
+    不存正文：完整内容在 `attributes`，异常栈在日志里。
+    否则事件本身会变成第二个不受控的数据出口。
     """
 
+    # 事件名，走统一语义表，不用动态内容（避免看板基数爆炸）。
     name: str
+
+    # 墙钟时间（epoch 秒），用于和日志按时间对齐。
     timestamp: float
+
+    # 这次事件的少量结构化属性；`add_event()` 会丢掉值为 None 的项。
     attributes: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class Span:
-    """一个工作单元。字段刻意少：属性进 `attributes`，不在这里加列。"""
+    """一次工作的时间区间，同时也是 trace 树上的一个节点。
 
-    # 同一次任务的全部 span 共享一个 id，导出时靠它聚成一条 trace。
-    # 由 contextvar 传递，所以跨多次 LLM/工具调用是同一个值（W3 D4）。
+    结构字段固定下来，其余语义信息一律放 `attributes`，不为单个指标加列。
+    它记录的是过程——谁调用了谁、花了多久、发生了什么；结果由 Execution
+    与 Trajectory 表达，走另一条独立的持久化链路。
+    """
+
+    # 同一次任务的全部 Span 共享这个值，导出端靠它聚成一条 trace。
+    # 由 ContextVar 传递，跨多次模型与工具调用保持不变；上游没给 trace 时
+    # `span()` 会兜底新建，避免后台任务产出空 trace_id 的孤儿 Span。
     trace_id: str
 
-    # 本 span 自己的标识，全局唯一。
+    # 本 Span 的唯一标识，由 `new_span_id()` 生成。
     span_id: str
 
-    # 父 span 的 id。None = 这条是根 span。导出端靠它还原调用树，
-    # 丢了它整条 trace 会变成一堆并列的兄弟节点。
+    # 父 Span 的 id；None 表示根。导出端靠它还原调用树，
+    # 缺失会让整条 trace 退化成一堆并列的兄弟节点。
     parent_span_id: str | None
 
     # 操作名，四级语义：`agent.run` / `agent.step.{index}` / `gen_ai.chat` /
-    # `tool.execute.{name}`。归因脚本按名字找"有没有 retrieval/tool span"。
-    # 旧名 `llm.call` 只留在历史文档与旧报告，兼容映射见 semantics.LEGACY_NAMES。
+    # `tool.execute.{name}`。取有限集合而不是动态内容，便于归因脚本按名检索。
     name: str
 
-    # 墙钟时间（epoch 秒）用于和日志对齐；`latency_ms` 用 monotonic 算，不受校时影响。
+    # 开始时刻（epoch 秒，墙钟），用于和日志按时间对齐。
     started_at: float
+
+    # 耗时（毫秒），由 `span()` 用单调时钟计算，不受系统校时影响。
+    # 异常路径也会在 finally 里闭合这个字段，不会留下半截 Span。
     latency_ms: float = 0.0
 
-    # ok / error。失败 span 必须留下来，否则"失败率高但 trace 里全是成功"。
+    # ok / error。未捕获异常时 `span()` 自动置 error；失败 Span 必须保留，
+    # 否则会出现"失败率很高但 trace 里全是成功"的假象。
     status: str = "ok"
+
+    # 稳定的错误码，导出时写进 OTLP status.message；
+    # 异常对象本身不落盘，只把类型名放进 `attributes["error"]`。
     error_code: str | None = None
 
+    # 语义属性表：token、成本、状态等都放这里。`span()` 会合并显式传入的
+    # `attributes` 字典与关键字参数，并丢弃值为 None 的项。
     attributes: dict[str, Any] = field(default_factory=dict)
 
-    # W13：语义类型 / Span Events / 采样标记。默认值保证旧调用点一行不改也能跑。
+    # 导出类型，决定在 Langfuse 里呈现为 agent / generation / tool / retriever / span。
+    # 取值来自 `semantics.SpanKind` 的语义名，不是 OTel 的数值 kind。
     kind: str = SpanKind.INTERNAL.value
+
+    # Span 内的时间点标记，按发生顺序排列；只记事件名与少量结构化属性。
     events: list[SpanEvent] = field(default_factory=list)
+
+    # 采样裁决结果。由 pipeline 在整棵树的根 Span 到达后统一写入，
+    # 裁决为 False 的 Span 不进导出队列。
     sampled: bool = True
-    # An external trace ID may be reused across concurrent requests.
+
+    # 本进程内这棵 Span 树的根 id：根 Span 用自己的 span_id，子节点逐级继承。
+    # 外部传入的 trace_id 可能被并发请求复用，分组必须用 (trace_id, local_root_id)，
+    # 否则不相干的请求会被并成同一棵树。
     local_root_id: str = ""
 
     @property
     def group_key(self) -> tuple[str, str]:
+        """导出端按这棵局部树分组，等根 Span 到达后一次性裁决采样。"""
         return self.trace_id, self.local_root_id
 
     def add_event(self, name: str, **attributes: Any) -> None:
@@ -150,7 +177,7 @@ def add_event(name: str, **attributes: Any) -> None:
 
 
 class TraceExporter(Protocol):
-    """出口。W3 的 LangfuseExporter 实现同一个方法即可。"""
+    """Span 出口协议。具体后端（Langfuse / OTLP / Console / Memory）各自实现。"""
 
     async def export(self, spans: list[Span]) -> None: ...
 

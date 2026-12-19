@@ -68,13 +68,13 @@ class Execution:
     session_ref: str | None
     started_at: datetime
     ended_at: datetime
-    disposition: str
-    result_status: str | None
-    stop_reason: str | None
+    disposition: str   # Runtime 外层怎么结束的
+    result_status: str | None  # 程序有没有正常执行完
+    stop_reason: str | None # Agent 为什么停止
     error_code: str | None
     checkpoint_state: str | None
     checkpoint_seq: int | None
-    coverage: str
+    coverage: str  # 观测数据采集是否完整
     trajectory: Trajectory
 
     @property

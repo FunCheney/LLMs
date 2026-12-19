@@ -76,11 +76,18 @@ class Recording:
     """Only shared within one execution. Mutations never yield to sibling tasks."""
 
     def __init__(self, sink: Recorder, run_id: str, subject: str, session_id: str | None) -> None:
+        # 关联键：tenant + subject + run_id 做 HMAC，不落明文主体；execution_id 每次执行重发。
+        # 两者随 Scope 绑进 ContextVar，供 Span 属性与 Observation 关联。
         key = json.dumps([current_tenant_id(), subject, run_id]).encode()
+        # 运行关联键 + 执行 id
         self.scope = Scope(hmac.digest(_KEY, key, "sha256").hex(), uuid4().hex)
+        # 落盘端：只提供 reserve/record 两个本地非阻塞方法；NoopRecorder 时整条采集短路。
         self.sink = sink
+        # 逻辑运行 id：调用方传入或运行时生成，续跑的各段共享同一个值。
         self.run_id = run_id
+        # 本次执行是首次还是续跑；初始为 new，runtime 起 projector 后据实改写。
         self.mode = "new"
+        # session 的 HMAC 引用，不落原始 session_id；没有会话时为 None。
         self.session_ref = (
             hmac.digest(
                 _KEY,
@@ -90,22 +97,35 @@ class Recording:
             if session_id
             else None
         )
+        # 执行开始时刻（UTC），关闭时与 ended_at 配对写进 Execution。
         self.started_at = now()
+        # 规划器类名，构造出 planner 后由 runtime 回填。
         self.planner = ""
+        # TaskResult.status：程序有没有正常执行完；由 runtime 在 planner 返回后回填。
         self.status: str | None = None
+        # TaskResult.stop_reason：Agent 为什么停止，如 max_tokens / cancelled。
         self.reason: str | None = None
+        # 最近一次 checkpoint 保存的 run 状态与事件序号，用于把本段执行接到检查点。
         self.checkpoint_state: str | None = None
         self.checkpoint_seq: int | None = None
+        # 决策节点，按 node_id 索引；插入顺序即决策顺序。
         self.nodes: dict[str, Node] = {}
+        # 工具动作，按 action_id 索引，生命周期 selected → running → 终态。
         self.actions: dict[str, Action] = {}
+        # 逻辑模型请求，按 call_id 索引；重试与降级都归在同一 call 下。
         self.calls: dict[str, ModelCall] = {}
+        # 真实上游尝试，按发生顺序追加；成本与用量只从这里汇总。
         self.attempts: list[ModelAttempt] = []
+        # 输入清单快照，按 snapshot_id 索引；一次 call 至多一份。
         self.snapshots: dict[str, ContextSnapshot] = {}
         # call_id → 已分配的 attempt 数。整条候选链连续编号，换 alias 不归零。
         self._attempt_seq: dict[str, int] = {}
+        # 执行内不可变事实，按发生顺序编号；不参与 Trace 采样，NoopRecorder 时不产生。
         self.events: list[Observation] = []
+        # 观测采集完整性：complete / partial；序号分配失败或决策覆盖缺失时降级。
         self.coverage = "complete"
         try:
+            # 同一 run_key 下的第几段执行；续跑靠它分段，分配失败降级为 0 并标 partial。
             self.ordinal = sink.reserve(self.scope.run_key)
         except Exception:
             self.ordinal = 0

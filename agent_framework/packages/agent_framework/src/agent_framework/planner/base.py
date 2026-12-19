@@ -1053,6 +1053,7 @@ class PlannerBase:
                     HookPoint.BEFORE_MODEL, task=task, data={"phase": "propose_plan"}
                 )
             )
+        # 生成执行计划
         plan = await self._reasoner.propose_plan(task, max_steps=max_steps)
         if self._hooks is not None:
             await self._emit_hooks(

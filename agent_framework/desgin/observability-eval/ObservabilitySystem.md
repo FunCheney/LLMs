@@ -162,7 +162,199 @@ agent_framework/
 
 ---
 
-## 四、身份体系
+## 四、架构与数据流
+
+读代码前先建立全景。本章三张图覆盖采集、处理、出口三层，以及一次完整运行的时序。
+
+### 4.1 整体架构：采集、处理、出口三条线
+
+```mermaid
+flowchart TB
+    subgraph MAIN["主链路（埋点方）"]
+        AR["server/agent_runtime.py<br/>execution_scope"]
+        PL["planner/base.py<br/>decision_span / action_span"]
+        LC["llm/client.py<br/>ModelCallScope / attempt"]
+        CK["runtime/checkpoint.py<br/>checkpoint_saved"]
+    end
+
+    subgraph COLLECT["采集层 observability/"]
+        RC["recorder.py<br/>Recording：事件 → 结构化对象"]
+        TR["tracing.py<br/>Span 树 + ContextVar"]
+        SC["scope.py<br/>run_key / execution_id / node_id"]
+        MT["metrics.py<br/>五层指标"]
+        DT["detectors/<br/>只发现不阻断"]
+    end
+
+    subgraph PROC["处理层 processors/"]
+        RD["redaction.py<br/>L0–L3 脱敏"]
+        SP["sampling.py<br/>整棵 trace 尾部采样"]
+        AG["aggregation.py<br/>只写根属性"]
+        BT["batching.py<br/>有界队列"]
+    end
+
+    subgraph OUT["出口层"]
+        PP["exporters/pipeline.py<br/>编排 processors"]
+        EX["exporters/<br/>langfuse / otlp / console / memory"]
+        SS["sqlite_store.py<br/>单写者单事务"]
+        PJ["projections.py<br/>trajectory / summary / snapshot"]
+        API["server/routes_agent.py<br/>读接口（默认关闭）"]
+    end
+
+    AR --> RC
+    PL --> RC
+    LC --> RC
+    CK --> RC
+    RC --> TR
+    RC --> SC
+    RC --> MT
+    RC --> DT
+    TR -->|"Span"| PP
+    RC -->|"Execution 树"| SS
+    PP --> RD
+    RD --> SP
+    SP --> AG
+    AG --> BT
+    BT --> EX
+    SS --> PJ
+    PJ --> API
+```
+
+**埋点只调 `recorder`，不直接碰存储与导出**。主链路四个模块（`agent_runtime` /
+`planner` / `llm.client` / `checkpoint`）全部通过 `recorder` 的 API 采集，从不访问
+`sqlite_store` 或 `exporters`。这是"观测挂了不影响业务"的结构保证：
+`Recording.close` 里 `sink.record()` 失败只写 `A_RECORDING_FAILED`，不抛给主链路。
+
+`instrumentation/` 七个埋点模块**不在图中**——它们零调用，`memory/` 与 `retrieval/`
+主链路的 span 埋点目前是空的。
+
+### 4.2 数据流向：Span 与 Execution 两条路
+
+两条路互不交叉：Span 是进程内的实时信号，走管线；Execution 是结构化事实，走存储。
+
+```mermaid
+flowchart TB
+    START(["一次 Agent 运行"])
+
+    subgraph SPAN["路 A：Span（进程内，实时）"]
+        direction TB
+        S1["tracing.span()<br/>建立父子关系，写 ContextVar"]
+        S2["recorder 把语义属性<br/>写进当前 Span.attributes"]
+        S3["span 结束 → tracing._safe_export()<br/>异常只记日志，不抛给主链路"]
+        S4["pipeline.export()<br/>只入队，立即返回，绝不 await 网络"]
+        S5["redact_in_place()<br/>脱敏在入队之前"]
+        S6["按 group_key 缓冲<br/>等 root span 到达"]
+        S7{"TailSampler.decide()<br/>整棵 trace 裁决"}
+        S8["aggregate_spans()<br/>只写根属性"]
+        S9["_enqueue()<br/>有界队列，满了丢最旧"]
+        S10["后台 drain 任务<br/>批量交给 exporter"]
+        S11["langfuse / otlp / console / memory"]
+        S12["标 sampled=False<br/>不进队列"]
+        S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
+        S7 -->|"keep"| S8 --> S9 --> S10 --> S11
+        S7 -.->|"drop"| S12
+    end
+
+    subgraph EXEC["路 B：Execution（持久化，结构化）"]
+        direction TB
+        E1["Recording.close() 入口"]
+        E2["_diagnose()<br/>detectors 产出 Finding 写进根 Span"]
+        E3["补齐未结束的动作<br/>interrupted / skipped"]
+        E4["汇总根属性<br/>calls / attempts / 成本多口径"]
+        E5["sink.record(execution)<br/>失败只写 A_RECORDING_FAILED"]
+        E6["sqlite_store<br/>单写者 + 单事务写整棵树"]
+        E7["projections.py<br/>trajectory / summary / snapshot DTO"]
+        E8["读接口<br/>授权后返回，未授权 404"]
+        E1 --> E2 --> E3 --> E4 --> E5 --> E6 --> E7 --> E8
+    end
+
+    START --> S1
+    START --> E1
+```
+
+两处顺序是硬约束，不能调换：
+
+- **脱敏在入队之前**。脱敏放在导出时只保护了最终写出去的那一份，而内存队列和所有
+  exporter 都能拿到正文。
+- **采样按整棵 trace 裁决**。按单 span 采样会导出一半节点，Langfuse 里全是孤儿。
+  所以必须缓冲到 root span 到达；没有 root 的后台任务靠 `_expire_pending()` 的 TTL 兜底。
+
+### 4.3 一次运行的完整时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as HTTP Client
+    participant MW as server/middleware.py
+    participant AR as server/agent_runtime.py
+    participant RC as observability/recorder.py
+    participant PL as planner/base.py
+    participant LC as llm/client.py
+    participant TL as Tool 执行器
+    participant PP as exporters/pipeline.py
+    participant SS as sqlite_store.py
+
+    C->>MW: POST /agent/run
+    MW->>MW: 生成 request_id，写 ContextVar
+    MW->>AR: 转发请求
+    AR->>RC: execution_scope(run_key, execution_id)
+    RC->>RC: 建立 Execution，开根 Span
+    AR->>PL: 进入规划循环
+
+    loop 每一轮决策
+        PL->>PL: decision_span() 决策
+        PL->>RC: event(decision.ended, node)
+        PL->>PL: reasoners 声明 segments（ContextVar）
+        PL->>LC: 请求模型
+        LC->>RC: start_call() — 在熔断器之前
+        loop 每次真实上游请求
+            LC->>RC: record_attempt(状态 / 成本 / token)
+            RC->>RC: 写 metrics，未知成本单独计数
+        end
+        LC-->>RC: call 结束
+        PL->>TL: dispatch（并行时各自绑定 scope）
+        TL->>RC: action_span(tool)
+        TL-->>RC: action.ended(status)
+        PL->>RC: event(checkpoint_saved)
+    end
+
+    Note over PL,PP: 每个 span 结束即触发 tracing._safe_export
+    PL-->>PP: export(spans) 只入队，立即返回
+    PP->>PP: 脱敏 → 按 group_key 缓冲
+    PP->>PP: root 到达 → 整棵采样裁决
+    PP->>PP: 聚合写根属性 → 有界队列入队
+    PP->>PP: 后台 drain 批量交给 exporter
+
+    AR->>RC: close(root, disposition)
+    RC->>RC: _diagnose() 跑 detectors
+    RC->>RC: 补齐未结束动作 + 汇总根属性
+    RC->>SS: sink.record(execution)
+    SS->>SS: 单写者 + 单事务写整棵树
+```
+
+### 4.4 读代码的三个关键设计点
+
+**1. 逻辑调用与真实尝试必须分开。** `llm/client.py` 的 `ModelCallScope` 在**熔断器
+之前**建立 call，每次真实上游请求记一个 attempt，编号跨 fallback 连续。
+
+这样才能数出"调用 1 次、尝试 0 次"（熔断打开）这种状态——合成一个数就看不到重试降级。
+成本只汇总去重后的 attempt，未知成本记 `null` 绝不归零。
+
+**2. 决策与动作是两个 Span。** `decision_span` 在模型返回时结束，`action_span` 在工具
+执行时开始。合并成一个 span 会让 PlanExecute 的决策耗时被工具耗时掩盖。
+
+**3. 并行工具各自绑定上下文。** `execute_one` 内部 `with dispatch(scope, checkpoint)`，
+每个并行工具各自拿到 node_id / action_id，共享同一个 Step。
+
+### 4.5 对照代码的三处易错点
+
+| 时序步骤 | 代码位置 | 容易踩的坑 |
+|---|---|---|
+| start_call 建在熔断器前 | `llm/client.py` 的 `ModelCallScope` | 挪到 `_chat_impl` 里就丢了熔断场景 |
+| segments 经 ContextVar 声明 | `planner/reasoners.py` | 不改 `ChatCall`、不改发往模型的字节 |
+| close 先跑检测器 | `observability/recorder.py` 的 `close` | `_diagnose` 必须在补齐未结束动作之前 |
+
+---
+## 五、身份体系
 
 不只用一个 `trace_id` 表达所有关系。
 
@@ -183,7 +375,7 @@ agent_framework/
 
 另有内部 `run_key`，处理不同租户提交相同 `run_id` 的情况。
 
-### 4.1 Run 与 Execution
+### 5.1 Run 与 Execution
 
 ```text
 Run: run_001
@@ -214,7 +406,7 @@ HTTP 请求、SSE 帧、轮询、审批通知都**不**单独创建 Execution。
 
 ---
 
-## 五、Execution：四个状态字段并存
+## 六、Execution：四个状态字段并存
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -249,7 +441,7 @@ Agent 因 Token 预算耗尽终止、本次观测采集完整。
 `task_outcome`（任务是否真的完成）**不在 Execution 里**——
 它由独立评测产出，缺少验证结论时为 `unknown`，不能由完成状态推断。
 
-### 5.1 字段所有权
+### 6.1 字段所有权
 
 | 字段 | 唯一负责组件 |
 |---|---|
@@ -264,9 +456,9 @@ SSE 的 HTTP 200 可能早于业务结果，默认值最后才补。
 
 ---
 
-## 六、Trajectory：三层结构
+## 七、Trajectory：三层结构
 
-### 6.1 为什么不直接扩展 StepRecord
+### 7.1 为什么不直接扩展 StepRecord
 
 `StepRecord` 描述一次工具执行，无法表达：
 
@@ -281,7 +473,7 @@ SSE 的 HTTP 200 可能早于业务结果，默认值最后才补。
 
 完整的 Trajectory 需要比 `StepRecord` 高一个抽象层级。
 
-### 6.2 Node / Action / ModelCall
+### 7.2 Node / Action / ModelCall
 
 ```text
 Execution
@@ -303,7 +495,7 @@ Execution
 自定义 Planner 若绕过这四个方法，应显式调用同一接口；
 未接入则声明缺少决策覆盖，**不能凭工具记录虚构决策**。
 
-### 6.3 Action 的生命周期
+### 7.3 Action 的生命周期
 
 ```text
          ┌── Replayed
@@ -322,7 +514,7 @@ Selected─┼── Running ──┬── OK
 后者回答"是否命中续跑跳过"。合成一个字段就分不清"没调用"和
 "调了但用了历史结果"。
 
-### 6.4 ModelCall 与 ModelAttempt
+### 7.4 ModelCall 与 ModelAttempt
 
 | 层级 | 主键 | 何时产生 |
 |---|---|---|
@@ -340,7 +532,7 @@ Selected─┼── Running ──┬── OK
 **统计约定**：一个 `next_action` 请求首选模型超时、降级成功、随后执行工具，
 产生 1 个 Node、1 份快照、1 个 Call、2 次 Attempt 和 1 个 Action。
 
-### 6.5 顺序约定
+### 7.5 顺序约定
 
 计划 A、B 依次决策，工具 B 先完成。轨迹仍按 A、B 排，
 完成时间由事件序号表达。
@@ -351,9 +543,9 @@ Selected─┼── Running ──┬── OK
 
 ---
 
-## 七、ContextSnapshot
+## 八、ContextSnapshot
 
-### 7.1 快照声明什么
+### 8.1 快照声明什么
 
 快照声明的是 **Gateway 接收到的规范化输入**，
 不声称复原厂商内部模板——那是我们看不到的东西。
@@ -362,7 +554,7 @@ Selected─┼── Running ──┬── OK
 缓存命中依旧存在快照，实际模型尝试为零。
 重试与换模型复用快照——它们的输入本来就是同一份。
 
-### 7.2 三级 provenance
+### 8.2 三级 provenance
 
 `provenance` 是**证据能力**，不是采集精度：
 
@@ -375,7 +567,7 @@ Selected─┼── Running ──┬── OK
 **证据不足时降级而不是猜测**。不能从一段拼好的 user 文本反推
 "记忆占了多少"——那是编数据。
 
-### 7.3 representation 的价值
+### 8.3 representation 的价值
 
 `ManifestPart.representation` 区分"模型看到的是真实结果"还是
 "续跑跳过的占位符"。这是排查断点恢复信息丢失唯一能落地的证据。
@@ -391,7 +583,7 @@ Selected─┼── Running ──┬── OK
 | 模型输入 | 包含证据 | 需检查是否恢复证据 |
 | 工具成本 | 实际产生 | 无重复执行成本 |
 
-### 7.4 可空布尔
+### 8.4 可空布尔
 
 `truncated` / `compressed` / `exclusions` 用 `None` 表示"没采集到"，
 用 `False` / `()` 表示"实测为否"。把两者混成都写 `False`，
@@ -399,9 +591,9 @@ Selected─┼── Running ──┬── OK
 
 ---
 
-## 八、Span 语义
+## 九、Span 语义
 
-### 8.1 Span 类型
+### 9.1 Span 类型
 
 | Span Name | 观测内容 |
 |---|---|
@@ -426,7 +618,7 @@ Selected─┼── Running ──┬── OK
 Span 描述一段有持续时间的操作，Event 描述某个时间点发生的事情。
 模型调用是 Span；首个 Token 到达、触发降级、预算告警是 Event。
 
-### 8.2 语义表唯一
+### 9.2 语义表唯一
 
 属性名只在 `observability/semantics.py` 定义一次。
 `llm/client.py`、`planner/`、`skills/executor.py`、`exporters/langfuse.py`
@@ -435,7 +627,7 @@ Span 描述一段有持续时间的操作，Event 描述某个时间点发生的
 四级命名里只有 `{index}` / `{name}` 是动态的：前者是有界序号，
 后者是工具名（有限集合）。禁止把订单号、用户 id 这类高基数动态值写进 Span Name。
 
-### 8.3 决策与动作必须分成两个 Span
+### 9.3 决策与动作必须分成两个 Span
 
 PlanExecute 把已退出的决策 Span 存起来，等工具返回再写 `tool.status`。
 而 `tracing.span()` 退出时已经调用 exporter，
@@ -445,7 +637,7 @@ PlanExecute 把已退出的决策 Span 存起来，等工具返回再写 `tool.s
 **避免修改已经结束的 Span**。动作 Span 在 PlanExecute 下是决策的同级节点，
 `decision_span_id` 是关联属性，不伪造 parent。
 
-### 8.4 并行工具各自绑定上下文
+### 9.4 并行工具各自绑定上下文
 
 多个工具同时运行时，每个子协程内部 set/reset 自己的
 `node_id` / `action_id` / `checkpoint_id`，并提前确定逻辑序号。
@@ -455,12 +647,12 @@ PlanExecute 把已退出的决策 Span 存起来，等工具返回再写 `tool.s
 
 ---
 
-## 九、指标：五层体系
+## 十、指标：五层体系
 
 只做调用量、延迟、Token 的 Dashboard 只能回答"系统活着吗"，
 回答不了"Agent 做得好不好"。
 
-### 9.1 系统层
+### 10.1 系统层
 
 ```text
 agent_runs_total              总任务数
@@ -471,7 +663,7 @@ agent_run_errors_total        任务异常数
 agent_run_timeouts_total      超时任务数
 ```
 
-### 9.2 模型层
+### 10.2 模型层
 
 ```text
 llm_requests_total                  逻辑调用数
@@ -485,7 +677,7 @@ llm_cost_usd_total                  已知成本
 llm_unknown_cost_attempts_total     未知成本的尝试
 ```
 
-### 9.3 行为层
+### 10.3 行为层
 
 ```text
 agent_steps_per_run                 每个任务的执行步数
@@ -499,7 +691,7 @@ agent_handoffs_total                Agent 委派次数
 agent_human_interventions_total     人工介入次数
 ```
 
-### 9.4 质量层
+### 10.4 质量层
 
 ```text
 eval_task_success_rate          任务实际成功率
@@ -521,7 +713,7 @@ eval_coverage_rate              评测覆盖率
 **评测覆盖率必须单独展示**，避免将未评测任务直接计为成功——
 分母不清的成功率是假的。
 
-### 9.5 成本效率层
+### 10.5 成本效率层
 
 ```text
 agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功的任务数量
@@ -530,7 +722,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 单次运行成本更高的 Agent，可能每个成功任务成本更低。
 计算时需要统一任务类型、观察窗口和成功判定口径。
 
-### 9.6 基数控制是硬约束
+### 10.6 基数控制是硬约束
 
 `validate_labels` 用**白名单**在写入前拦截：
 
@@ -548,7 +740,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 
 ---
 
-## 十、数据安全：L0–L3 分级
+## 十一、数据安全：L0–L3 分级
 
 | 级别 | 数据 | 默认策略 |
 |---|---|---|
@@ -557,13 +749,13 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 | L2 | 用户输入、模型输出、工具结果、记忆 | 受控采集、加密、限期保存 |
 | L3 | API Key、密码、访问令牌 | **禁止记录** |
 
-### 10.1 脱敏必须最早
+### 11.1 脱敏必须最早
 
 脱敏发生在**进入导出队列之前**，不是导出时。
 正文一旦进了内存队列，所有 exporter、所有内存 recorder、
 所有日志 handler 都能拿到它——在导出层过滤只保护了"最终写出去的那一份"。
 
-### 10.2 判定顺序
+### 11.2 判定顺序
 
 ```text
 凭据 → token 计量 → 计量后缀 → 正文 → 默认 L1
@@ -580,7 +772,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 3. **L3 不留任何痕迹**。返回 `[redacted:l3]` 而不是"已脱敏"，
    "这里原本有东西"这个信号本身也是信息。
 
-### 10.3 嵌套与体积
+### 11.3 嵌套与体积
 
 异常消息、工具返回与嵌套对象都要处理——只看顶层会漏掉
 `{"error": {"detail": {"api_key": "..."}}}`。
@@ -591,7 +783,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 不可序列化的对象（异常、自定义类）用**类型名**代替，
 绝不 `str()` 它——`str(exc)` 可能带正文与凭据。
 
-### 10.4 指纹
+### 11.4 指纹
 
 内容标签用 HMAC 而不是裸 SHA-256：裸哈希对短文本（"是"、"1"）可枚举，
 攻击者能反推原文。有 key 就不行。
@@ -600,7 +792,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 
 ---
 
-## 十一、采样：分级策略
+## 十二、采样：分级策略
 
 | 数据 | 策略 |
 |---|---|
@@ -611,7 +803,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 | 完整 Prompt | 默认关闭，按策略授权 |
 | 安全审计 | 独立持久化，**不参与普通采样** |
 
-### 11.1 三个必须记住的坑
+### 12.1 三个必须记住的坑
 
 1. **绝不按单 span 采样**。按 span 采样会导出一半节点，Langfuse 里全是孤儿。
    采样按 trace 分组，在根 span 结束时一次性裁决。
@@ -622,7 +814,7 @@ agent_cost_per_successful_task = 所有任务产生的总成本 / 实际成功�
 3. **用户负反馈晚于任务结束**。已经采样丢弃的数据无法恢复，
    需要短期原始轨迹缓冲或独立的受控留存机制。
 
-### 11.2 语义失败
+### 12.2 语义失败
 
 `force_keep` 是**语义失败**标记，不是 HTTP 失败：
 
@@ -635,14 +827,14 @@ attributes.get("agent.budget_exhausted")
 
 HTTP 200 + 预算耗尽必须保留——这正是最需要查的那类。
 
-### 11.3 确定性抽样
+### 12.3 确定性抽样
 
 按 `sha256(trace_id)` 抽样，同一 trace 重跑结论一致，
 不会因随机数导致"这次有、下次没有"。可复现是排障的前提。
 
 ---
 
-## 十二、检测器：只发现不阻断
+## 十三、检测器：只发现不阻断
 
 八个检测器：
 
@@ -657,7 +849,7 @@ HTTP 200 + 预算耗尽必须保留——这正是最需要查的那类。
 | Goal Drift | 执行行为逐渐偏离原始任务 |
 | Redundant Call | 重复获取已经存在的信息 |
 
-### 12.1 两个层次必须分开
+### 13.1 两个层次必须分开
 
 - **观测层**（`detectors/`）：发现异常、产生事件、记录证据。**不阻断任何东西**。
 - **运行时策略层**（`planner/controls.py`、`multi_agent/handoff.py`）：
@@ -670,7 +862,7 @@ HTTP 200 + 预算耗尽必须保留——这正是最需要查的那类。
 `Finding.action` 是**建议**。写 `trigger_replan` 不代表真的重规划了；
 真重规划了由 Planner 自己记录。
 
-### 12.2 检测器边界
+### 13.2 检测器边界
 
 每条边界都有具体理由：
 
@@ -687,14 +879,14 @@ HTTP 200 + 预算耗尽必须保留——这正是最需要查的那类。
   没有这些时任何判定都是猜测。误报的目标漂移会让 Agent 被错误终止，
   而那通常是任务本身的正常探索。
 
-### 12.3 证据不放正文
+### 13.3 证据不放正文
 
 `Finding.evidence` 只放受控标识（`node_id` / `action_id` / 序号）。
 诊断会进日志、进指标、进 Langfuse，不能成为新的泄露通道。
 
 ---
 
-## 十三、观测系统自身的可靠性
+## 十四、观测系统自身的可靠性
 
 观测系统也需要被观测。
 
@@ -710,7 +902,7 @@ telemetry_redaction_errors_total     脱敏失败
 **丢数据必须可见**。没有计数，表现为"trace 变少了"，
 而"变少"和"没发生"在看板上是同一件事。
 
-### 13.1 两种可靠性
+### 14.1 两种可靠性
 
 | 类型 | 策略 |
 |---|---|
@@ -720,7 +912,7 @@ telemetry_redaction_errors_total     脱敏失败
 队列满时**丢最旧**：最新的 span 属于正在进行或刚结束的任务，
 排查价值最高；最旧的往往已经过了关注窗口。
 
-### 13.2 故障隔离
+### 14.2 故障隔离
 
 - `export()` 只入队、**立即返回**；网络 IO 在后台 drain 任务里做；
 - 队列有界，写满丢最旧并计数，绝不 OOM、绝不阻塞；
@@ -730,7 +922,7 @@ telemetry_redaction_errors_total     脱敏失败
 
 ---
 
-## 十四、成本口径
+## 十五、成本口径
 
 四处都有成本数字，**不能相加**：
 
@@ -757,9 +949,9 @@ HTTP 层同样返回 `null` 而非 `0`。
 
 ---
 
-## 十五、持久化与读取
+## 十六、持久化与读取
 
-### 15.1 SQLite 单写者
+### 16.1 SQLite 单写者
 
 八张表加一个视图：
 
@@ -788,13 +980,13 @@ HTTP 层同样返回 `null` 而非 `0`。
 它需要按 `position` 分页并为每个节点附 actions 与 calls 摘要，
 用 SQL 写会让分页与子查询耦合过紧。
 
-### 15.2 轨迹不进 Checkpoint
+### 16.2 轨迹不进 Checkpoint
 
 Checkpoint 是**控制路径**（决定下一步能做什么），
 观测是只读投影。混在一起会让"能否恢复"依赖"观测是否写成功"，
 也会让观测的保留策略被断点生命周期绑架。
 
-### 15.3 读接口
+### 16.3 读接口
 
 四个端点，默认关闭：
 
@@ -813,7 +1005,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 - 未获授权一律 404 而非 403，避免泄露"这个 run 存在"；
 - 跨 run 引用 `execution_id` 必须失败，不能靠猜。
 
-### 15.4 覆盖与缺口
+### 16.4 覆盖与缺口
 
 `coverage` 取值 `open` / `complete` / `partial` / `unknown`，
 描述观测完整性。全量不采样**不等于**可靠送达——
@@ -821,7 +1013,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 
 ---
 
-## 十六、接入位置
+## 十七、接入位置
 
 | 文件 | 接入位置 | 产生的数据 |
 |---|---|---|
@@ -838,7 +1030,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 | `observability/recorder.py` | `Recording.close` | 指标汇总、检测器诊断 |
 | `observability/exporters/pipeline.py` | `export` | 脱敏、采样、批量、聚合 |
 
-### 16.1 四个决策边界
+### 17.1 四个决策边界
 
 `PlannerBase` 的 `_propose` / `_ask_next` / `_replan` / `_compose`
 统一安装节点观察。`next_action` 的 ID 在进入现有 `agent.step.N` Span
@@ -847,7 +1039,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 每个 Node 覆盖决策阶段，动作独立计时。模型抛错也要关闭节点。
 纯 finish 只有 Node。
 
-### 16.2 流式调用
+### 17.2 流式调用
 
 异步生成器在 `yield` 期间会把 ContextVar 暴露给消费方。
 实现上用委托结构，并在**本生成器的 Context 内显式 `aclose()` 内层**。
@@ -861,7 +1053,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 
 ---
 
-## 十七、当前实现状态
+## 十八、当前实现状态
 
 | 能力 | 状态 |
 |---|---|
@@ -882,9 +1074,9 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 
 ---
 
-## 十八、与前置设计的差异
+## 十九、与前置设计的差异
 
-### 18.1 与 ObservabilitySystem261215.md
+### 19.1 与 ObservabilitySystem261215.md
 
 261215 第十章的目录是**终态蓝图**，原文表述为"基于当前的项目，逐渐演进到
 下面的目录结构"。落地时做了这些调整：
@@ -926,7 +1118,7 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 | §12.2 数据安全 | L0–L3 | ✅ 已实现 |
 | §12.3 自身可靠性 | 六项指标 | ✅ 已实现 |
 
-### 18.2 与 ObservabilitySystem261218.md
+### 19.2 与 ObservabilitySystem261218.md
 
 261218 是针对当前框架的接入方案，落地**完全按它执行**，只有两处偏差：
 
@@ -939,10 +1131,10 @@ Checkpoint 是**控制路径**（决定下一步能做什么），
 | §7.2 HTTP 状态覆盖 Agent 状态 | ✅ 字段所有权分离 | — |
 | §7.3 并行工具共享 Step | ✅ `execute_one` 内部 `dispatch(scope, checkpoint)` | — |
 | §7.4 成本多口径 | ✅ 只由 attempt 汇总，未知不归零 | — |
-| §8 八张表 + 两个视图 | ✅ 八表齐全；`execution_usage` 是 SQL 视图，`trajectory` 用 Python 投影 | 见 §15.1 |
+| §8 八张表 + 两个视图 | ✅ 八表齐全；`execution_usage` 是 SQL 视图，`trajectory` 用 Python 投影 | 见 §16.1 |
 | §6 新增七个语义属性 | ✅ 全部在 `semantics.py` | — |
 
-### 18.3 关键取舍记录
+### 19.3 关键取舍记录
 
 1. **不留转发层**。转发层只在有外部消费者时才有价值；本项目未上线，
    旧路径引用方只有包内代码与包内测试，全部就地改写。

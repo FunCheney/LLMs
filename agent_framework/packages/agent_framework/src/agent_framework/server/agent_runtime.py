@@ -157,6 +157,7 @@ class AgentRuntime:
         recording = Recording(
             self.recorder, internal_id, effective_principal.subject_id, session_id
         )
+        # 建立 execution 开启 根 span
         async with execution_scope(recording):
             return await self._execute(
                 task,

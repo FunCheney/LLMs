@@ -153,6 +153,7 @@ def _result_payload(result: Any, request_id: str) -> dict[str, Any]:
 async def run_agent(body: AgentRunRequest, request: Request) -> Response:
     runtime = _runtime(request)
     principal = _principal(request)
+    # 生成 requestId
     request_id = current_request_id()
     kwargs: dict[str, Any] = {
         "max_steps": body.max_steps,

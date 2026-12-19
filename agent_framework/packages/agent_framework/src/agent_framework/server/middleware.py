@@ -81,6 +81,7 @@ class RequestIDMiddleware:
         user_id = self._optional(headers.get("x-user-id"))
         tenant_id = self._optional(headers.get("x-tenant-id"))
 
+        # 生成 request_id
         request_token = request_id_var.set(request_id)
         trace_token = trace_id_var.set(trace_id)
 
