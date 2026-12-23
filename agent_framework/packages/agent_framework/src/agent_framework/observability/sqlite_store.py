@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from datetime import datetime
@@ -21,6 +22,7 @@ from .contracts import Execution, ExecutionUsage
 from .events import Observation
 from .snapshots import ContextSnapshot, ManifestPart, SnapshotManifest
 from .trajectory import Action, ModelAttempt, ModelCall, Node, Trajectory
+_LOG = logging.getLogger(__name__)
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -178,6 +180,7 @@ class SqliteRecorder:
             return nxt
 
     def record(self, execution: Execution) -> None:
+        _LOG.debug("SqliteRecorder record = %s", execution)
         with self._lock, self._conn:
             self._write(execution)
 

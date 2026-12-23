@@ -435,19 +435,35 @@ class Recording:
 
 @asynccontextmanager
 async def execution_scope(recording: Recording) -> AsyncIterator[None]:
+    """
+    这是一个异步生成器（用 yield），通过 @asynccontextmanager 装饰后，
+    成为异步上下文管理器。yield 前的代码是进入逻辑，yield 后的代码是退出逻辑。
+    """
+    _LOG.debug("execution scope recording=%s", recording.run_id)
+    # 取当前追踪上下文中的 span
     parent = current_span()
+    # reuse 为真当且仅当：存在父 span、父 span 名字是 AGENT_RUN、且父 span 上还没有 A_EXECUTION_ID 属性。
     reuse = (
         parent is not None and parent.name == AGENT_RUN and A_EXECUTION_ID not in parent.attributes
     )
+    # 同步上下文管理器，把 recording.scope 绑定到当前执行上下文
     with bind_scope(recording.scope):
+        # reuse 为真 → nullcontext(parent)，直接用父 span 作为 root，不再新建。
+        # 否则 → 新建一个名为 AGENT_RUN、类型为 SpanKind.AGENT 的 span，作为 root
         async with nullcontext(parent) if reuse else span(AGENT_RUN, kind=SpanKind.AGENT) as root:
             assert root is not None
+            # 把 recording.scope 的属性写进 root span 的 attributes，供追踪系统记录。
             root.attributes.update(recording.scope.attributes())
+            # _active 是一个 ContextVar，把当前 recording 设为活跃录制对象，token 用于稍后恢复。
             token = _active.set(recording)
+            # checkpoint_id_var 设空串，表示进入作用域时重置断点 ID。
             checkpoint = checkpoint_id_var.set("")
+            # disposition 默认 "returned"，error 默认 None，是退出时记录结果用的。
             disposition = "returned"
             error = None
             try:
+                # yield 处把控制权交回给 async with 块内的代码（即上一条代码里的 await self._execute(...)）。
+                # 当块内正常结束后，回到这里判断
                 yield
                 if recording.reason == "cancelled":
                     disposition = "cancelled"
@@ -463,8 +479,12 @@ async def execution_scope(recording: Recording) -> AsyncIterator[None]:
                     disposition = "exception"
                 raise
             finally:
+                # 恢复 checkpoint_id_var 到进入前的值
                 checkpoint_id_var.reset(checkpoint)
+                # 恢复 _active 到进入前的值（避免污染外层上下文）
                 _active.reset(token)
+                # 调用 recording.close(root, disposition, error)，把 span、最终 disposition
+                # 和错误信息交给 recording 收尾（可能是结束 span、写日志、落盘等）
                 recording.close(root, disposition, error)
 
 
@@ -513,11 +533,16 @@ class DecisionNode:
 
 @asynccontextmanager
 async def decision_span(node: DecisionNode, name: str, **attrs: object) -> AsyncIterator[Span]:
+    # 决策节点的 scope 绑定到上下文，和 execution_scope 里的 bind_scope(recording.scope) 是同一个模式。
     with bind_scope(node.scope):
+        # 新建一个 span，名字是 "planner.propose_plan"，带传入的 attrs，产出 op。这与 execution_scope 里
+        # span (AGENT_RUN, kind=SpanKind.AGENT) 是同一套 span 原语
         async with span(name, kind=SpanKind.AGENT, attributes=attrs) as op:
             try:
+                # 把 span 交给 _propose 的 async with 块使用（虽然块内没直接用 op，但 span 生命周期已被管理）。
                 yield op
             except BaseException as exc:
+                # 把 node 标记为 "error"（记录异常类型名），并在 span 上写 A_FINISH_REASON = "error"，然后重新抛出。
                 node.finish("error", error=type(exc).__name__)
                 op.attributes[A_FINISH_REASON] = "error"
                 raise
