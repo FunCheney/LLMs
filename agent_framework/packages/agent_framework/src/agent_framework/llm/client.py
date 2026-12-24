@@ -359,6 +359,7 @@ class LLMGateway:
                     cost = compute_cost(model.pricing, response.usage)
 
                     if scope is not None:
+                        # 状态，成本，token 等记录
                         scope.attempt(
                             provider=adapter.name,
                             model=alias,

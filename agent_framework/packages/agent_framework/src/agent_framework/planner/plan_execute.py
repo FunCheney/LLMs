@@ -73,6 +73,7 @@ class PlanExecutePlanner(PlannerBase):
         super().__init__(**kwargs)
 
     async def run(self, task: str) -> TaskResult:
+        # 让模型产出初始计划 Plan
         plan = await self._propose(task, max_steps=self._budget.max_steps)
         self._trace.plan_fingerprints.append(plan.fingerprint)
         # 见过的计划指纹。同一份计划被重提 ≥2 次 = 在原地打转，
@@ -82,14 +83,17 @@ class PlanExecutePlanner(PlannerBase):
         answers: list[str] = []
 
         while True:
+            # 预算/取消等外部停止信号
             stop = self._check_continue()
             if stop is not None:
                 return self._partial(task, stop, plan, answers, steps_total=len(plan.steps))
 
+            # 全部完成 → break
             if plan.is_finished():
                 break
 
             ready = plan.ready_steps()
+            # 依赖已满足、可执行的步骤
             if not ready:
                 # 还有 pending 但依赖永远不满足（依赖成环、或指向不存在的 id）。
                 # 这不是"再等等就好"，是计划本身坏了——必须说出来，不能当成功。
@@ -115,6 +119,7 @@ class PlanExecutePlanner(PlannerBase):
             # 只会让 trace 顺序变成非确定，收益却很小。
             batch_id = f"batch-{self._trace.turns + 1}"
             decided: list[tuple[PlanStep, Decision, Scope | None, str]] = []
+            # 决策阶段(串行):对 batch 里每步问模型 _ask_next
             for step in batch:
                 plan = plan.with_status(step.id, StepStatus.RUNNING)
                 self._trace.turns += 1
@@ -141,11 +146,13 @@ class PlanExecutePlanner(PlannerBase):
                     node.finish(decision.kind, tool=decision.tool if not decision.is_finish else "")
                     self._meter.charge_tokens(decision.tokens)
                     self._trace.tokens += decision.tokens
+                    # finish → 记答案、标记 DONE
                     if decision.is_finish:
                         if decision.text.strip():
                             answers.append(decision.text.strip())
                         plan = plan.with_status(step.id, StepStatus.DONE)
                     else:
+                        # 进 decided 列表(待执行)
                         decided.append((step, decision, node.action, current_checkpoint_id()))
 
             if not decided:
