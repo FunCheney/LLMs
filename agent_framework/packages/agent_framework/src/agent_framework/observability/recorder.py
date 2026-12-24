@@ -313,11 +313,16 @@ class Recording:
         observation: str = "",
     ) -> None:
         """
-            做什么：一次性把 Action 的 ended_at / status / code / replayed / observation_tag / representation 补齐，
-                再追加一条不可变的 action.ended Observation 事件（status 作为事件负载）。
-            终态保证：异常路径也会调它——action_span 的 except 分支（ApprovalRequired→waiting_approval、CancelledError→interrupted、
-                其他→error），以及 Recording.close() 给所有未结束动作补 interrupted/skipped。所以每个动作都有且只有一个终态，不会悬空。
-                注意这里的 status 是工具动作结果（ok/error/waiting_approval/replayed…），与 Execution 的 status（completed/aborted/failed）不是一个维度
+            做什么：一次性把 Action 的 ended_at / status / code / replayed /
+                observation_tag / representation 补齐，再追加一条不可变的
+                action.ended Observation 事件（status 作为事件负载）。
+            终态保证：异常路径也会调它——action_span 的 except 分支
+                （ApprovalRequired→waiting_approval、CancelledError→interrupted、
+                其他→error），以及 Recording.close() 给所有未结束动作补
+                interrupted/skipped。所以每个动作都有且只有一个终态，不会悬空。
+                注意这里的 status 是工具动作结果
+                （ok/error/waiting_approval/replayed…），与 Execution 的 status
+                （completed/aborted/failed）不是一个维度
         """
         action = self.actions[scope.action_id]
         self.actions[scope.action_id] = replace(
@@ -449,7 +454,8 @@ async def execution_scope(recording: Recording) -> AsyncIterator[None]:
     _LOG.debug("execution scope recording=%s", recording.run_id)
     # 取当前追踪上下文中的 span
     parent = current_span()
-    # reuse 为真当且仅当：存在父 span、父 span 名字是 AGENT_RUN、且父 span 上还没有 A_EXECUTION_ID 属性。
+    # reuse 为真当且仅当：存在父 span、父 span 名字是 AGENT_RUN、
+    # 且父 span 上还没有 A_EXECUTION_ID 属性。
     reuse = (
         parent is not None and parent.name == AGENT_RUN and A_EXECUTION_ID not in parent.attributes
     )
@@ -469,7 +475,8 @@ async def execution_scope(recording: Recording) -> AsyncIterator[None]:
             disposition = "returned"
             error = None
             try:
-                # yield 处把控制权交回给 async with 块内的代码（即上一条代码里的 await self._execute(...)）。
+                # yield 处把控制权交回给 async with 块内的代码
+                # （即上面 await self._execute(...) 那段）。
                 # 当块内正常结束后，回到这里判断
                 yield
                 if recording.reason == "cancelled":
@@ -540,16 +547,19 @@ class DecisionNode:
 
 @asynccontextmanager
 async def decision_span(node: DecisionNode, name: str, **attrs: object) -> AsyncIterator[Span]:
-    # 决策节点的 scope 绑定到上下文，和 execution_scope 里的 bind_scope(recording.scope) 是同一个模式。
+    # 决策节点的 scope 绑定到上下文，和 execution_scope 里的
+    # bind_scope(recording.scope) 是同一个模式。
     with bind_scope(node.scope):
-        # 新建一个 span，名字是 "planner.propose_plan"，带传入的 attrs，产出 op。这与 execution_scope 里
-        # span (AGENT_RUN, kind=SpanKind.AGENT) 是同一套 span 原语
+        # 新建一个 span，名字是 "planner.propose_plan"，带传入的 attrs，产出 op。
+        # 这与 execution_scope 里 span(AGENT_RUN, kind=SpanKind.AGENT) 是同一套原语
         async with span(name, kind=SpanKind.AGENT, attributes=attrs) as op:
             try:
-                # 把 span 交给 _propose 的 async with 块使用（虽然块内没直接用 op，但 span 生命周期已被管理）。
+                # 把 span 交给 _propose 的 async with 块使用
+                # （虽然块内没直接用 op，但 span 生命周期已被管理）。
                 yield op
             except BaseException as exc:
-                # 把 node 标记为 "error"（记录异常类型名），并在 span 上写 A_FINISH_REASON = "error"，然后重新抛出。
+                # 把 node 标记为 "error"（记录异常类型名），并在 span 上写
+                # A_FINISH_REASON = "error"，然后重新抛出。
                 node.finish("error", error=type(exc).__name__)
                 op.attributes[A_FINISH_REASON] = "error"
                 raise
@@ -562,8 +572,10 @@ def dispatch(scope: Scope | None, checkpoint: str) -> Iterator[None]:
         也就是把 node_id / action_id / span_id / checkpoint_id 绑到当前执行上下文。
         ContextVar 依附于 asyncio task；多个工具并行时每个 execute_one 是独立 task。
         如果在外层构造协程列表时就绑定，所有任务会共享最后一份 scope 导致串号；
-        必须进到任务内部再 with dispatch(...)，每个并行工具才拿到自己的 action_id，同时共享同一个 Step（step_id）。
-        scope 和 checkpoint 是在决策阶段就随 decided.append((step, decision, node.action, current_checkpoint_id())) 一起存下来的
+        必须进到任务内部再 with dispatch(...)，每个并行工具才拿到自己的
+        action_id，同时共享同一个 Step（step_id）。scope 和 checkpoint 是在决策
+        阶段随 decided.append((step, decision, node.action, current_checkpoint_id()))
+        一起存下来的
     """
     token = checkpoint_id_var.set(checkpoint)
     try:
@@ -576,10 +588,13 @@ def dispatch(scope: Scope | None, checkpoint: str) -> Iterator[None]:
 @asynccontextmanager
 async def action_span(tool: str, step: str) -> AsyncIterator[Span | None]:
     """
-        做什么：从 active() 取 Recording、current_scope() 取 Scope（任一为空就 yield None 直接短路，NoopRecorder 不产生任何开销）；
-                在 with bind_scope(scope) 下 async with span(AGENT_ACTION, attributes=attrs) 开一个动作 Span，
-                并把 r.actions[action_id] 补上 span_id 和 started_at。
-        关键设计：attrs 里有 A_DECISION_SPAN_ID 和 A_CHECKPOINT_ID，把决策 Span 与动作 Span 连成父子关系。
+        做什么：从 active() 取 Recording、current_scope() 取 Scope
+                （任一为空就 yield None 直接短路，NoopRecorder 不产生任何开销）；
+                在 with bind_scope(scope) 下 async with span(AGENT_ACTION,
+                attributes=attrs) 开一个动作 Span，并把 r.actions[action_id]
+                补上 span_id 和 started_at。
+        关键设计：attrs 里有 A_DECISION_SPAN_ID 和 A_CHECKPOINT_ID，
+                把决策 Span 与动作 Span 连成父子关系。
                 决策与动作必须是两个 Span，合并会让决策耗时被工具耗时掩盖。
     """
     r, scope = active(), current_scope()

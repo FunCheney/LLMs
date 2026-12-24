@@ -22,6 +22,7 @@ from .contracts import Execution, ExecutionUsage
 from .events import Observation
 from .snapshots import ContextSnapshot, ManifestPart, SnapshotManifest
 from .trajectory import Action, ModelAttempt, ModelCall, Node, Trajectory
+
 _LOG = logging.getLogger(__name__)
 
 _SCHEMA = """

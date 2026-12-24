@@ -18,7 +18,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["packages/agent_framework/tests", "apps/growth_agent/tests"]
+testpaths = ["packages/agent_framework/tests", "apps/growth_agent/tests", "apps/feishu_bridge/tests"]
 pythonpath = ["packages/agent_framework/tests", "packages/agent_framework/tests/w2"]
 addopts = "-q --strict-markers"
 # 适配器测试全是 async：auto 模式省掉每个用例的 @pytest.mark.asyncio
@@ -37,6 +37,12 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["packages/agent_framework/src", "apps/growth_agent/src"]
+files = ["packages/agent_framework/src", "apps/growth_agent/src", "apps/feishu_bridge/src"]
 ignore_missing_imports = true
 warn_unused_ignores = true
+
+# langgraph 是可选 extra，且 lark-oapi 锁定 websockets<16 与 langgraph-sdk 冲突；
+# 装/不装 extra 时这里的 type: ignore 会交替变成 unused，故对该模块豁免。
+[[tool.mypy.overrides]]
+module = "agent_framework.multi_agent.langgraph_variant"
+warn_unused_ignores = false

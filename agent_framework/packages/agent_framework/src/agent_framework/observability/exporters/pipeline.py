@@ -136,6 +136,8 @@ class TracePipeline:
             self._finish_trace(key)
 
         self._expire_pending()
+        # LangfuseExporter.export()``_drain → _flush_queue()（pipeline.py:254-278）按 batch_size=64
+        # 分批 await self._delegate.export(batch)，delegate 的实现在 exporters/langfuse.py:203-230
         self._schedule()
 
     # -- 生命周期 --------------------------------------------------------- #

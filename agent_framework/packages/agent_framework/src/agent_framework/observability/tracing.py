@@ -231,9 +231,17 @@ async def _safe_export(spans: list[Span]) -> None:
 
     trace 是观测手段，不是业务依赖：收集端挂了就把线上请求打成 500，
     比没有 trace 糟糕得多。
+
+    _exporter 是一个 TraceExporter 协议变量，默认 NoopExporter()；服务通过 create_app() 装配后，它被替换成 TracePipeline，
+    所以 _safe_export 里的 await _exporter.export(spans) 实际执行的是 TracePipeline.export()——它只把 span 脱敏后入内存队列，
+    立即返回，绝不 await 网络。真正的 HTTP 上报在后台任务里完成。
+
+    uild_pipeline(settings)（exporters/pipeline.py:281）返回 TracePipeline(delegate=build_exporter(settings), ...)；
+    而 build_exporter()（exporters/langfuse.py:364）缺 Langfuse key 就返回 NoopExporter()，有 key 才返回 LangfuseExporter。
     """
 
     try:
+
         await _exporter.export(spans)
     except Exception:  # noqa: BLE001 - 故意兜住所有收集端异常
         _LOG.warning("trace export failed spans=%d", len(spans), exc_info=True)

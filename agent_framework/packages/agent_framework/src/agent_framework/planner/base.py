@@ -1059,22 +1059,28 @@ class PlannerBase:
         """
         # 创建一个决策节点，名字是 propose_plan，revision=1
         node = DecisionNode("propose_plan", revision=1)
-        # 进入一个决策 span 作用域，名字是 planner.propose_plan，把 node 关联进去。作用域负责 span 的开始/结束、异常处理等。
+        # 进入一个决策 span 作用域，名字是 planner.propose_plan，把 node 关联进去。
+        # 作用域负责 span 的开始/结束、异常处理等。
         async with decision_span(node, "planner.propose_plan"):
             # 调用实现层
             result = await self._propose_impl(task, max_steps=max_steps)
-            # 成功拿到计划后，把节点标记为完成，结果类型是 "plan"，并把计划的 fingerprint（指纹/摘要）记录到节点上，用于后续比对/去重/缓存
-            # node.finish 的"成功"由 _propose 调，"失败"由 decision_span 调，两者分工覆盖了完整生命周期，且保证 node 一定被 finish 一次。
+            # 成功拿到计划后，把节点标记为完成，结果类型是 "plan"，并把计划的
+            # fingerprint（指纹/摘要）记录到节点上，用于后续比对/去重/缓存
+            # node.finish 的"成功"由 _propose 调，"失败"由 decision_span 调，
+            # 两者分工覆盖了完整生命周期，且保证 node 一定被 finish 一次。
             node.finish("plan", digest=result.fingerprint)
             return result
 
     async def _propose_impl(self, task: str, *, max_steps: int) -> Plan:
         """`propose_plan` 的唯一包装：两种编排共用，hook 只在一处发射。
 
-        BEFORE_MODEL 钩子：调用 reasoner 前，构造 hook 上下文，携带 task 和 data={"phase": "propose_plan"}，
-            通过 _emit_hooks 发射。self._hooks is not None 是快速短路，没配钩子就跳过。
-        调用 reasoner：await self._reasoner.propose_plan(task, max_steps=max_steps)，这是真正做推理、产出 Plan 的地方。
-        AFTER_MODEL 钩子：拿到 plan 后发射，携带 task、decision=plan、data 里包含 phase 和 steps（计划步数），让钩子能观测到产出的决策和规模。
+        BEFORE_MODEL 钩子：调用 reasoner 前，构造 hook 上下文，携带 task 和
+            data={"phase": "propose_plan"}，通过 _emit_hooks 发射。
+            self._hooks is not None 是快速短路，没配钩子就跳过。
+        调用 reasoner：await self._reasoner.propose_plan(task, max_steps=max_steps)，
+            这是真正做推理、产出 Plan 的地方。
+        AFTER_MODEL 钩子：拿到 plan 后发射，携带 task、decision=plan、data 里
+            包含 phase 和 steps（计划步数），让钩子能观测到产出的决策和规模。
         """
         if self._hooks is not None:
             await self._emit_hooks(
