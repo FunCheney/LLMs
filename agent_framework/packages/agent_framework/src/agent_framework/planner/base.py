@@ -563,6 +563,7 @@ class StepRunner:
         return skill is not None and "publish" in skill.permissions
 
     async def run(self, decision: Decision, *, step_id: str = "") -> StepRecord:
+        # 调用 @asynccontextmanager async def action_span(tool, step)
         record, _ = await self.run_structured(decision, step_id=step_id)
         return record
 
@@ -581,6 +582,7 @@ class StepRunner:
             record, payload = await self._execute_action(decision, step_id)
             recording, scope = active(), current_scope()
             if recording and scope:
+                # action.ended(status)
                 recording.finish_action(
                     scope, "replayed" if record.replayed else record.status,
                     record.code, record.replayed, record.observation,

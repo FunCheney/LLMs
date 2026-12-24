@@ -162,6 +162,7 @@ class PlanExecutePlanner(PlannerBase):
                 item: tuple[PlanStep, Decision, Scope | None, str],
             ) -> StepRecord:
                 selected, choice, scope, checkpoint = item
+                # 调用 dispatch 方法
                 with dispatch(scope, checkpoint):
                     return await self.runner.run(choice, step_id=selected.id)
 

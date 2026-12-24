@@ -257,3 +257,69 @@ A13 只允许真实协议比手写基线**多**字段，不允许**少**——�
 | "adapter 也会重试，双层重试更稳" | adapter 禁止重试（ADR-003）。重试只此一处，双层重试等于把上游调用数乘以候选链长度 |
 | "降级就是换个便宜模型再试一次" | 那是第二次重试。W11 已否决：降级顺序是 语义缓存 → 兜底话术（默认关）→ 抛原错 |
 | "错误码在路由层定义" | 唯一真相源是 `llm/errors.py` 的 `error_code_for` / `http_status_for`；`server/errors.py` 只做翻译，产品侧不写 `try/except` |
+
+
+## 6. 观测系统自测
+
+```shell
+uv run agent-server        # 框架服务 :8000，另开一个终端执行下面命令
+
+curl -s localhost:8000/health
+curl -s -X POST localhost:8000/v1/chat \
+  -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"你好"}],"task":"chat"}'
+curl -s -X POST localhost:8000/v1/tasks \
+  -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"你好"}],"task":"chat"}'
+curl -s -X POST localhost:8000/v1/agent/run \
+  -H 'content-type: application/json' \
+  -d '{"task":"用一句话介绍自己","run_id":"demo-run-1"}'
+  
+curl -sN -X POST http://127.0.0.1:8000/v1/agent/run \
+-H 'content-type: application/json' \
+-d '{"task":"你好","run_id":"demo-stream-1","stream":true}'
+
+```
+
+多轮任务
+
+```shell
+# 第 1 轮：设定信息
+curl -s -X POST http://127.0.0.1:8000/v1/agent/run \
+  -H 'content-type: application/json' \
+  -d '{"task":"请记住我的代号是「北极星」，只需简短确认","session_id":"multi-turn-demo","run_id":"mt-1"}'
+
+# 第 2 轮：追问（同一个 session_id，run_id 换新的）
+curl -s -X POST http://127.0.0.1:8000/v1/agent/run \
+  -H 'content-type: application/json' \
+  -d '{"task":"我的代号是什么？","session_id":"multi-turn-demo","run_id":"mt-2"}'
+
+```
+
+长任务
+
+/v1/agent/tasks（排队版 agent 运行，走完整 agent loop）
+
+1. 提交长任务 → 轮询结果
+
+```shell
+# 提交：202 + task_id，立即返回，不等任务跑完
+curl -s -X POST http://127.0.0.1:8000/v1/agent/tasks \
+  -H 'content-type: application/json' \
+  -d '{"task":"用一句话介绍自己","session_id":"long-demo","run_id":"long-run-1","max_steps":4}'
+
+# 轮询（把 task_id 换成上面返回的）：queued → running → succeeded/failed
+curl -s http://127.0.0.1:8000/v1/tasks/task_ec30385b1c01
+
+```
+2. 顺带查控制面（断点时间线）
+
+```shell
+curl -s http://127.0.0.1:8000/v1/agent/runs/long-run-1          # 断点状态 + 完整事件时间线
+curl -s -X POST http://127.0.0.1:8000/v1/agent/runs/long-run-1/cancel  # 运行中取消
+
+```
+
+
+
+
