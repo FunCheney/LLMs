@@ -113,6 +113,7 @@ class FanoutSink:
 
     async def __call__(self, event: AgentEvent) -> None:
         for sink in self.sinks:
+            # 这里触发 projector.__call__
             await sink(event)
 
 
@@ -227,13 +228,40 @@ def step_key(tool: str, args_digest: str) -> str:
 
 @dataclass(slots=True)
 class RunProjector:
-    """把 `AgentEvent` 投影进 `Run` 的事件流，并逐步落盘。"""
+    """
+        把 `AgentEvent` 投影进 `Run` 的事件流，并逐步落盘。
+        执行流程如下：
+            ① 构造投影器
+               projector, skip = RunProjector.start(self.checkpoint, resolved_run_id, task, resume=resume)
+               └─ 返回 RunProjector 实例（类中定义了 async def __call__）
+
+            ② 注册为事件消费者
+               sink = FanoutSink.of(request_sink, projector)
+               └─ FanoutSink.of 把非 None 的 sink 存进 self.sinks 元组
+                  → sinks = (request_sink, projector)
+
+            ③ 运行时发射事件
+               await self._emit(sink, AgentEvent(type=RUN_STARTED, ...))
+               └─ _emit 最终执行 await sink(event)
+
+            ④ FanoutSink 扇出
+               FanoutSink.__call__(self, event):
+                   for s in self.sinks:
+                       await s(event)
+               └─ 遍历到 projector 时执行 await projector(event)
+
+            ⑤ 触发 RunProjector.__call__
+               RunProjector.__call__(self, event)
+
+    """
 
     run: Run
     store: CheckpointStore
     resumed: bool = False
     _action_steps: dict[str, str] = field(default_factory=dict, repr=False)
     _started: dict[str, datetime] = field(default_factory=dict, repr=False)
+
+
 
     @classmethod
     def start(

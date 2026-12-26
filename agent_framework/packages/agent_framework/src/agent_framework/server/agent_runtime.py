@@ -228,6 +228,7 @@ class AgentRuntime:
         # 这些步骤不再执行、也不再计费。没开断点就是空集合。
         skip: frozenset[str] = frozenset()
         if self.checkpoint is not None:
+            # 返回 projector 实例
             projector, skip = RunProjector.start(
                 self.checkpoint, resolved_run_id, task, resume=resume
             )
@@ -239,6 +240,8 @@ class AgentRuntime:
         # 开了断点就用 FanoutSink 把事件一分为二：一份给调用方（推 SSE），
         # 一份给投影器（写断点）。没开断点时只有一个消费者，不加这层转发。
         sink: AgentEventSink | None = (
+            # 把 projector 和 request_sink 一起塞进一个扇出 sink——它内部持有一个消费者列表，事件到达时逐个转发
+            # 这个 sink 随后被交给 Agent 运行时作为事件出口。运行时每产生一个 AgentEvent，就调用 sink.emit(event)
             FanoutSink.of(request_sink, projector) if projector is not None else request_sink
         )
         # 运行开始事件：SSE 客户端据此显示"任务已启动"。

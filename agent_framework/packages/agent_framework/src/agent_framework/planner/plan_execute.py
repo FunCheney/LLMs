@@ -164,6 +164,7 @@ class PlanExecutePlanner(PlannerBase):
                 selected, choice, scope, checkpoint = item
                 # 调用 dispatch 方法
                 with dispatch(scope, checkpoint):
+                    # 执行 async def action_span(tool, step)
                     return await self.runner.run(choice, step_id=selected.id)
 
             can_parallel = len(decided) > 1 and all(

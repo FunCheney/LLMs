@@ -288,6 +288,7 @@ def build_pipeline(settings: Settings, delegate: TraceExporter | None = None) ->
     capture = bool(getattr(settings, "langfuse_capture_content", False))
 
     return TracePipeline(
+        #  build_exporter() 缺 Langfuse key 就返回 NoopExporter()，有 key 才返回 LangfuseExporter。
         delegate if delegate is not None else build_exporter(settings),
         sample_ratio=settings.trace_sample_ratio,
         slow_threshold_ms=settings.trace_slow_threshold_ms,

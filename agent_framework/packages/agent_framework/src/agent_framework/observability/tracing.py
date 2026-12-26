@@ -236,7 +236,7 @@ async def _safe_export(spans: list[Span]) -> None:
     所以 _safe_export 里的 await _exporter.export(spans) 实际执行的是 TracePipeline.export()——它只把 span 脱敏后入内存队列，
     立即返回，绝不 await 网络。真正的 HTTP 上报在后台任务里完成。
 
-    uild_pipeline(settings)（exporters/pipeline.py:281）返回 TracePipeline(delegate=build_exporter(settings), ...)；
+    build_pipeline(settings)（exporters/pipeline.py:281）返回 TracePipeline(delegate=build_exporter(settings), ...)；
     而 build_exporter()（exporters/langfuse.py:364）缺 Langfuse key 就返回 NoopExporter()，有 key 才返回 LangfuseExporter。
     """
 
